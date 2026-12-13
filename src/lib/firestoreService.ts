@@ -16,6 +16,10 @@ import {
 } from "firebase/firestore";
 import { VALIDATION_LIMITS } from "../config/navigation";
 import type {
+  AdmissionChatAnswerPayload,
+  AdmissionChatMessage,
+  AdmissionChecklistTask,
+  AdmissionProfileData,
   CareerAiExplanationPayload,
   CareerComponentAvailability,
   CareerComponentWeights,
@@ -29,6 +33,7 @@ import type {
   RoadmapProgressSummary,
   RoadmapSkillGapSummary,
   RoadmapStage,
+  StudentAdmissionSession,
   StudentAssessment,
   StudentAssessmentInput,
   StudentCareerRecommendation,
@@ -957,4 +962,286 @@ export async function deleteLearningRoadmapRecord(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+const ADMISSION_SESSION_SUMMARY_MAX = 4000;
+
+interface AdmissionSessionSnapshot {
+  chatMessages: AdmissionChatMessage[];
+  admissionProfile: AdmissionProfileData | null;
+  checklistTasks: AdmissionChecklistTask[];
+}
+
+function sanitizeAdmissionMessages(
+  messages: AdmissionChatMessage[]
+): AdmissionChatMessage[] {
+  return messages.slice(-20).map((m, idx) => ({
+    id: clampString(m.id, 60) || `msg-${idx}`,
+    role: m.role === "assistant" ? "assistant" : "student",
+    question: clampString(m.question, 2000),
+    answer: m.answer
+      ? {
+          answerSummary: clampString(m.answer.answerSummary, 3000),
+          keyPoints: (m.answer.keyPoints ?? []).slice(0, 8).map((s) => clampString(s, 240)),
+          verifiedInformation: (m.answer.verifiedInformation ?? [])
+            .slice(0, 8)
+            .map((s) => clampString(s, 240)),
+          generalGuidance: (m.answer.generalGuidance ?? [])
+            .slice(0, 8)
+            .map((s) => clampString(s, 240)),
+          actionSteps: (m.answer.actionSteps ?? []).slice(0, 6).map((s) => clampString(s, 240)),
+          uncertaintyNote: clampString(m.answer.uncertaintyNote, 1000),
+          model: clampString(m.answer.model, 80) || "gemini",
+        }
+      : undefined,
+    askedAtMs:
+      typeof m.askedAtMs === "number" && Number.isFinite(m.askedAtMs) ? m.askedAtMs : Date.now(),
+  }));
+}
+
+function sanitizeAdmissionProfile(
+  profile: AdmissionProfileData | null
+): AdmissionProfileData | null {
+  if (!profile) return null;
+  return {
+    preferredCourse: clampString(profile.preferredCourse, 120),
+    qualification: clampString(profile.qualification, 120),
+    academicMarks: clampString(profile.academicMarks, 60),
+    locationPreferences: clampString(profile.locationPreferences, 160),
+    admissionInterests: (profile.admissionInterests ?? [])
+      .slice(0, 12)
+      .map((s) => clampString(s, 60))
+      .filter(Boolean),
+  };
+}
+
+function sanitizeAdmissionTasks(
+  tasks: AdmissionChecklistTask[]
+): AdmissionChecklistTask[] {
+  return tasks.slice(0, 30).map((t, idx) => ({
+    id: clampString(t.id, 60) || `task-${idx}`,
+    label: clampString(t.label, 200) || `Task ${idx + 1}`,
+    category:
+      t.category === "Exams & Scores" || t.category === "Applications" || t.category === "Follow-Up"
+        ? t.category
+        : "Documents",
+    isGeneralGuidance: t.isGeneralGuidance !== false,
+    status: t.status === "completed" ? "completed" : "pending",
+  }));
+}
+
+function buildAdmissionSummary(data: AdmissionSessionSnapshot): string {
+  // aiSessions rules permit only title/status/summary/updatedAt, so the full
+  // admission workspace state is round-tripped as compact JSON inside summary.
+  const snapshot = {
+    v: 1,
+    msgs: data.chatMessages.slice(-6).map((m) => ({
+      r: m.role,
+      q: m.question,
+      a: m.answer
+        ? {
+            s: m.answer.answerSummary.slice(0, 900),
+            k: m.answer.keyPoints.slice(0, 5),
+            v: m.answer.verifiedInformation.slice(0, 4),
+            g: m.answer.generalGuidance.slice(0, 4),
+            n: m.answer.actionSteps.slice(0, 4),
+            u: m.answer.uncertaintyNote.slice(0, 300),
+            m: m.answer.model,
+          }
+        : undefined,
+      t: m.askedAtMs,
+    })),
+    prof: data.admissionProfile ?? undefined,
+    tasks: data.checklistTasks.map((t) => ({
+      i: t.id,
+      l: t.label,
+      c: t.category,
+      s: t.status,
+    })),
+  };
+
+  let json = JSON.stringify(snapshot);
+  if (json.length <= ADMISSION_SESSION_SUMMARY_MAX) {
+    return json;
+  }
+
+  // Drop oldest messages one at a time until the snapshot fits
+  const msgs = [...snapshot.msgs];
+  while (json.length > ADMISSION_SESSION_SUMMARY_MAX && msgs.length > 0) {
+    msgs.shift();
+    json = JSON.stringify({ ...snapshot, msgs });
+  }
+
+  return json.slice(0, ADMISSION_SESSION_SUMMARY_MAX);
+}
+
+export function parseAdmissionSummary(
+  summary: string
+): AdmissionSessionSnapshot | null {
+  if (!summary || !summary.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(summary) as {
+      v?: number;
+      msgs?: {
+        r?: string;
+        q?: string;
+        a?: {
+          s?: string;
+          k?: string[];
+          v?: string[];
+          g?: string[];
+          n?: string[];
+          u?: string;
+          m?: string;
+        };
+        t?: number;
+      }[];
+      prof?: AdmissionProfileData;
+      tasks?: { i?: string; l?: string; c?: string; s?: string }[];
+    };
+    if (!parsed || parsed.v !== 1) return null;
+
+    const chatMessages: AdmissionChatMessage[] = (parsed.msgs ?? [])
+      .map((m, idx) => ({
+        id: `msg-${idx}`,
+        role: m.r === "assistant" ? ("assistant" as const) : ("student" as const),
+        question: m.q,
+        answer: m.a
+          ? {
+              answerSummary: m.a.s ?? "",
+              keyPoints: m.a.k ?? [],
+              verifiedInformation: m.a.v ?? [],
+              generalGuidance: m.a.g ?? [],
+              actionSteps: m.a.n ?? [],
+              uncertaintyNote: m.a.u ?? "",
+              model: m.a.m ?? "gemini",
+            }
+          : undefined,
+        askedAtMs: m.t ?? Date.now(),
+      }))
+      .filter((m) => m.question || m.answer);
+
+    const checklistTasks: AdmissionChecklistTask[] = (parsed.tasks ?? [])
+      .filter((t) => t.i && t.l)
+      .map((t) => ({
+        id: t.i as string,
+        label: t.l as string,
+        category:
+          t.c === "Exams & Scores" || t.c === "Applications" || t.c === "Follow-Up"
+            ? t.c
+            : "Documents",
+        isGeneralGuidance: true,
+        status: t.s === "completed" ? "completed" : "pending",
+      }));
+
+    return {
+      chatMessages,
+      admissionProfile: parsed.prof ?? null,
+      checklistTasks,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function listAdmissionSessions(
+  ownerId: string,
+  studentId: string
+): Promise<StudentAdmissionSession[]> {
+  const path = "aiSessions";
+  try {
+    const q = query(
+      collection(db, "aiSessions"),
+      where("ownerId", "==", ownerId),
+      where("studentId", "==", studentId),
+      where("module", "==", "admission"),
+      limit(10)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => {
+        const data = docSnap.data() as Record<string, unknown>;
+        const summary = typeof data.summary === "string" ? data.summary : "";
+        const parsed = parseAdmissionSummary(summary);
+        return {
+          id: docSnap.id,
+          ownerId,
+          studentId,
+          module: "admission" as const,
+          title: clampString(String(data.title ?? "Admission Session"), 160),
+          status:
+            data.status === "archived" ? "archived" : data.status === "draft" ? "draft" : "completed",
+          summary,
+          chatMessages: parsed?.chatMessages ?? [],
+          admissionProfile: parsed?.admissionProfile ?? null,
+          checklistTasks: parsed?.checklistTasks ?? [],
+          createdAt: data.createdAt as StudentAdmissionSession["createdAt"],
+          updatedAt: data.updatedAt as StudentAdmissionSession["updatedAt"],
+        } satisfies StudentAdmissionSession;
+      })
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createAdmissionSessionRecord(
+  ownerId: string,
+  studentId: string,
+  snapshot: AdmissionSessionSnapshot,
+  title: string
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save admission sessions.");
+  }
+
+  const path = "aiSessions";
+  try {
+    const docRef = await addDoc(collection(db, "aiSessions"), {
+      ownerId,
+      studentId,
+      module: "admission",
+      title: clampString(title, 160) || "Admission Session",
+      status: "completed",
+      summary: buildAdmissionSummary(snapshot),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateAdmissionSessionRecord(
+  sessionId: string,
+  snapshot: AdmissionSessionSnapshot,
+  title?: string
+): Promise<void> {
+  if (!sessionId) {
+    throw new Error("Admission session ID is required to update a session.");
+  }
+
+  const path = `aiSessions/${sessionId}`;
+  try {
+    await updateDoc(doc(db, "aiSessions", sessionId), {
+      ...(title ? { title: clampString(title, 160) || "Admission Session" } : {}),
+      summary: buildAdmissionSummary(snapshot),
+      status: "completed",
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdmissionSessionRecord(sessionId: string): Promise<void> {
+  const path = `aiSessions/${sessionId}`;
+  try {
+    await deleteDoc(doc(db, "aiSessions", sessionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export type { AdmissionSessionSnapshot };
 

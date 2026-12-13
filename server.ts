@@ -15,6 +15,11 @@ import {
   type CareerExplainRequest,
 } from "./server/careerExplainer.ts";
 import {
+  AdmissionAssistantError,
+  generateAdmissionAnswer,
+  type AdmissionChatRequest,
+} from "./server/admissionAssistant.ts";
+import {
   generatePersonalizedRoadmap,
   RoadmapGenerateError,
   type RoadmapGenerateRequest,
@@ -139,6 +144,23 @@ async function startServer() {
       const message =
         error instanceof Error ? error.message : "Failed to explain career matches.";
       console.error("Career explainer server error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  // Server-side grounded Gemini admission chat assistant
+  app.post("/api/admission/ask", async (req, res) => {
+    try {
+      const payload = req.body as AdmissionChatRequest;
+      const result = await generateAdmissionAnswer(payload ?? {});
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof AdmissionAssistantError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message =
+        error instanceof Error ? error.message : "Failed to answer admission question.";
+      console.error("Admission assistant server error:", message);
       return res.status(500).json({ error: message });
     }
   });

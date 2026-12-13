@@ -1,4 +1,5 @@
 import type {
+  AdmissionChatAnswerPayload,
   CareerAiExplanationPayload,
   LearningPreferences,
   ResumeAnalyzeResponse,
@@ -240,5 +241,42 @@ export async function explainCareerRecommendations(
   }
 
   return data as CareerAiExplanationPayload;
+}
+
+export interface AdmissionAskClientPayload {
+  question: string;
+  studentContext?: string;
+}
+
+export async function askAdmissionQuestion(
+  payload: AdmissionAskClientPayload
+): Promise<AdmissionChatAnswerPayload> {
+  const response = await fetch("/api/admission/ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as Partial<AdmissionChatAnswerPayload> & {
+    error?: string;
+  };
+
+  if (!response.ok) {
+    throw new Error(data.error || `Admission assistant request failed (${response.status})`);
+  }
+
+  if (!data.answerSummary) {
+    throw new Error("The admission assistant returned an empty answer. Please try again.");
+  }
+
+  return {
+    answerSummary: data.answerSummary,
+    keyPoints: data.keyPoints ?? [],
+    verifiedInformation: data.verifiedInformation ?? [],
+    generalGuidance: data.generalGuidance ?? [],
+    actionSteps: data.actionSteps ?? [],
+    uncertaintyNote: data.uncertaintyNote ?? "",
+    model: data.model ?? "gemini",
+  } satisfies AdmissionChatAnswerPayload;
 }
 

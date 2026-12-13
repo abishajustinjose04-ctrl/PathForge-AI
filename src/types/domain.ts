@@ -453,3 +453,69 @@ export interface StudentLearningRoadmap {
   updatedAt: Timestamp;
 }
 
+export type AdmissionTaskStatus = "pending" | "completed";
+
+export interface AdmissionChecklistTask {
+  id: string;
+  label: string;
+  category: "Documents" | "Exams & Scores" | "Applications" | "Follow-Up";
+  isGeneralGuidance: boolean;
+  status: AdmissionTaskStatus;
+}
+
+export interface AdmissionChecklistProgress {
+  totalTasks: number;
+  completedTasks: number;
+  completionPercentage: number;
+}
+
+export interface AdmissionChatMessage {
+  id: string;
+  role: "student" | "assistant";
+  question?: string;
+  answer?: AdmissionChatAnswerPayload;
+  askedAtMs: number;
+}
+
+export interface AdmissionChatAnswerPayload {
+  answerSummary: string;
+  keyPoints: string[];
+  verifiedInformation: string[];
+  generalGuidance: string[];
+  actionSteps: string[];
+  uncertaintyNote: string;
+  model: string;
+}
+
+export interface AdmissionProfileData {
+  preferredCourse: string;
+  qualification: string;
+  academicMarks: string;
+  locationPreferences: string;
+  admissionInterests: string[];
+}
+
+export interface StudentAiSession {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  module: AiModuleKey;
+  title: string;
+  status: "draft" | "completed" | "archived";
+  summary?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface AdmissionSessionData {
+  chatMessages: AdmissionChatMessage[];
+  admissionProfile: AdmissionProfileData | null;
+  checklistTasks: AdmissionChecklistTask[];
+}
+
+export interface StudentAdmissionSession extends StudentAiSession {
+  chatMessages: AdmissionChatMessage[];
+  admissionProfile: AdmissionProfileData | null;
+  checklistTasks: AdmissionChecklistTask[];
+}
+
