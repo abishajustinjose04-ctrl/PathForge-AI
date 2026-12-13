@@ -1,4 +1,5 @@
 import { Type } from "@google/genai";
+import { findRelevantAdmissionFaqs } from "../src/lib/admissionEngine.ts";
 import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./gemini.ts";
 
 export class AdmissionAssistantError extends Error {
@@ -11,9 +12,15 @@ export class AdmissionAssistantError extends Error {
   }
 }
 
+export interface AdmissionConversationHistoryItem {
+  role: "student" | "assistant";
+  text: string;
+}
+
 export interface AdmissionChatRequest {
   question: string;
   studentContext?: string;
+  conversationHistory?: AdmissionConversationHistoryItem[];
 }
 
 export interface AdmissionChatAnswer {
@@ -24,6 +31,9 @@ export interface AdmissionChatAnswer {
   actionSteps: string[];
   uncertaintyNote: string;
   model: string;
+  generationMode: "gemini";
+  matchedFaqIds: string[];
+  followUpSuggestions: string[];
 }
 
 function clampStr(value: unknown, maxLen: number): string {
@@ -44,6 +54,24 @@ function clampStrArray(value: unknown, maxItems: number, maxLen: number): string
   return out;
 }
 
+function formatConversationHistory(
+  history: unknown
+): string {
+  if (!Array.isArray(history) || history.length === 0) return "";
+  const recent = history.slice(-6);
+  const lines: string[] = [];
+  for (const turn of recent) {
+    if (!turn || typeof turn !== "object") continue;
+    const item = turn as { role?: unknown; text?: unknown };
+    const roleLabel = item.role === "assistant" ? "Assistant" : "Student";
+    const text = clampStr(item.text, 500);
+    if (text) {
+      lines.push(`${roleLabel}: ${text}`);
+    }
+  }
+  return lines.join("\n");
+}
+
 const ADMISSION_CHAT_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -61,13 +89,13 @@ const ADMISSION_CHAT_SCHEMA = {
       type: Type.ARRAY,
       items: { type: Type.STRING },
       description:
-        "ONLY facts explicitly supplied by the student or their counselor context (e.g., their marks, course, location). Empty if none were provided. Never restate invented institutional facts here.",
+        "ONLY facts explicitly supplied by the student/counselor context or verbatim verified standard FAQ statements provided in the prompt. Never put invented institutional facts here.",
     },
     generalGuidance: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
       description:
-        "General, non-institution-specific admission advice (e.g., how statements of purpose are typically structured). Each item must be clearly general guidance, not a claimed fact about a specific institution.",
+        "General, non-institution-specific admission advice (e.g., how statements of purpose or degree pathways work). Each item must be clearly general guidance, not a claimed fact about a specific institution.",
     },
     actionSteps: {
       type: Type.ARRAY,
@@ -77,7 +105,13 @@ const ADMISSION_CHAT_SCHEMA = {
     uncertaintyNote: {
       type: Type.STRING,
       description:
-        "Plain-language note listing exactly which details (deadlines, eligibility criteria, fees, cutoffs, requirements) could NOT be verified and must be confirmed with the official institution.",
+        "Plain-language note listing exactly which details (deadlines, eligibility criteria, fees, cutoffs, seat quotas, requirements) could NOT be verified and must be confirmed with the official institution.",
+    },
+    followUpSuggestions: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description:
+        "2-3 concise follow-up admission questions the student might want to ask next.",
     },
   },
   required: [
@@ -87,18 +121,19 @@ const ADMISSION_CHAT_SCHEMA = {
     "generalGuidance",
     "actionSteps",
     "uncertaintyNote",
+    "followUpSuggestions",
   ],
 };
 
 const SYSTEM_INSTRUCTION = [
-  "You are an admission guidance assistant for PathForge AI, helping counselors advise students.",
+  "You are an AI Admission Counsellor for PathForge AI, helping counselors and students navigate college and postgraduate admissions.",
   "STRICT GROUNDING RULES:",
-  "1. NEVER invent, estimate, or state admission deadlines, eligibility criteria, minimum marks, fees, cutoffs, seat availability, ranking lists, or specific college/university requirements.",
-  "2. Clearly separate VERIFIED information (facts the student/counselor provided in the context) from GENERAL GUIDANCE (typical admission practices described in general terms).",
-  "3. When any institution-specific detail is needed but not provided, say plainly that it is unknown and must be verified with the official institution's admissions office or website.",
-  "4. NEVER guarantee or predict admission outcomes. Never state probabilities of acceptance.",
-  "5. Be encouraging, clear, and structured. Use plain language suitable for students.",
-  "6. Keep every array item short and self-contained.",
+  "1. NEVER invent, estimate, or state specific institution deadlines, cutoffs, minimum marks, fees, seat availability, scholarship dollar amounts, or college-specific requirements.",
+  "2. Clearly separate VERIFIED INFORMATION (facts explicitly supplied in the student context or the verified standard FAQ snippets) from GENERAL GUIDANCE (typical admission practices described generally).",
+  "3. When any institution-specific detail is needed but not provided, state plainly that it is unverified and must be confirmed on the target institution's official admissions portal or prospectus.",
+  "4. NEVER guarantee admission or quote acceptance probabilities.",
+  "5. Keep language encouraging, practical, structured, and easy for students to act upon.",
+  "6. Keep every list item concise and self-contained.",
 ].join("\n");
 
 export async function generateAdmissionAnswer(
@@ -119,14 +154,29 @@ export async function generateAdmissionAnswer(
     );
   }
 
-  const studentContext = clampStr(payload.studentContext, 500);
+  const studentContext = clampStr(payload.studentContext, 900);
+  const matchedFaqs = findRelevantAdmissionFaqs(question, 4);
+  const faqGroundingBlock =
+    matchedFaqs.length > 0
+      ? matchedFaqs
+          .map(
+            (faq) =>
+              `- [${faq.id} | ${faq.category} | ${faq.verificationScope}]\n  Q: ${faq.question}\n  Verified Standard Guidance: ${faq.verifiedAnswer}\n  Reminder: ${faq.officialVerificationReminder}`
+          )
+          .join("\n")
+      : "No direct FAQ snippet matched this exact phrasing; rely only on verified student context and general non-institutional guidance.";
+
+  const historyBlock = formatConversationHistory(payload.conversationHistory);
+
   const promptParts = [
     studentContext
-      ? `Student / Counselor Provided Context (treat as verified):\n${studentContext}`
-      : "No verified student context was provided. Treat all institutional specifics as unknown.",
-    "--- STUDENT QUESTION ---",
-    question,
-    "--- END STUDENT QUESTION ---",
+      ? `--- VERIFIED STUDENT CONTEXT ---\n${studentContext}`
+      : "--- VERIFIED STUDENT CONTEXT ---\nNone provided. Treat all institutional specifics as unknown.",
+    `--- VERIFIED ADMISSION FAQ KNOWLEDGE BASE ---\n${faqGroundingBlock}`,
+    ...(historyBlock
+      ? [`--- RECENT CONVERSATION HISTORY ---\n${historyBlock}`]
+      : []),
+    `--- CURRENT STUDENT QUESTION ---\n${question}`,
   ].join("\n\n");
 
   const ai = getGeminiClient();
@@ -144,6 +194,19 @@ export async function generateAdmissionAnswer(
     rawText = (response.text ?? "").trim();
   } catch (err) {
     const message = err instanceof Error ? err.message : "Gemini API call failed.";
+    const statusProp =
+      typeof err === "object" && err !== null && "status" in err
+        ? Number((err as { status?: unknown }).status)
+        : 0;
+    const isRateLimited =
+      statusProp === 429 ||
+      /429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(message);
+    if (isRateLimited) {
+      throw new AdmissionAssistantError(
+        `Gemini API rate limit or quota exceeded: ${message}`,
+        429
+      );
+    }
     throw new AdmissionAssistantError(`Gemini API error: ${message}`, 502);
   }
 
@@ -186,5 +249,8 @@ export async function generateAdmissionAnswer(
       clampStr(record.uncertaintyNote, 1000) ||
       "Institution-specific deadlines, eligibility criteria, fees, and cutoffs were not verified. Confirm all details with the official admissions office.",
     model: DEFAULT_GEMINI_MODEL,
+    generationMode: "gemini",
+    matchedFaqIds: matchedFaqs.map((faq) => faq.id),
+    followUpSuggestions: clampStrArray(record.followUpSuggestions, 3, 140),
   };
 }

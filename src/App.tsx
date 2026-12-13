@@ -4,9 +4,11 @@ import { AuthGateView } from "./components/ui/AuthGateView";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { LoadingState } from "./components/ui/LoadingState";
 import { ToastContainer } from "./components/ui/ToastContainer";
+import { AdmissionAssistantProvider } from "./contexts/AdmissionAssistantContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { AssessmentsProvider } from "./contexts/AssessmentsContext";
 import { CareerRecommendationsProvider } from "./contexts/CareerRecommendationsContext";
+import { InterviewProvider } from "./contexts/InterviewContext";
 import { LearningRoadmapsProvider } from "./contexts/LearningRoadmapsContext";
 import { NotificationProvider } from "./contexts/NotificationContext";
 import { ResumeAnalysesProvider } from "./contexts/ResumeAnalysesContext";
@@ -70,10 +72,14 @@ export default function App() {
               <ResumeAnalysesProvider>
                 <CareerRecommendationsProvider>
                   <LearningRoadmapsProvider>
-                    <BrowserRouter>
-                      <AppRoutes />
-                    </BrowserRouter>
-                    <ToastContainer />
+                    <AdmissionAssistantProvider>
+                      <InterviewProvider>
+                        <BrowserRouter>
+                          <AppRoutes />
+                        </BrowserRouter>
+                        <ToastContainer />
+                      </InterviewProvider>
+                    </AdmissionAssistantProvider>
                   </LearningRoadmapsProvider>
                 </CareerRecommendationsProvider>
               </ResumeAnalysesProvider>

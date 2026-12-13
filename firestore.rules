@@ -529,6 +529,143 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAdmissionConversation(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'title',
+          'messages',
+          'messageCount',
+          'lastMessagePreview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'title',
+          'messages',
+          'messageCount',
+          'lastMessagePreview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.messages is list && data.messages.size() <= 40
+        && (data.messages.size() == 0 || data.messages[0] is map)
+        && data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 40
+        && data.lastMessagePreview is string && data.lastMessagePreview.size() <= 320
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdmissionEligibilityInput(inp) {
+      return inp is map
+        && inp.keys().hasAll([
+          'qualificationLevel',
+          'boardOrUniversity',
+          'relevantSubjects',
+          'obtainedMarks',
+          'maxMarks',
+          'directPercentage',
+          'targetCourseId',
+          'targetCourseTitle',
+          'preferredInstitution',
+          'admissionCategory'
+        ])
+        && inp.keys().hasOnly([
+          'qualificationLevel',
+          'boardOrUniversity',
+          'relevantSubjects',
+          'obtainedMarks',
+          'maxMarks',
+          'directPercentage',
+          'targetCourseId',
+          'targetCourseTitle',
+          'preferredInstitution',
+          'admissionCategory'
+        ])
+        && inp.qualificationLevel is string && inp.qualificationLevel.size() <= 80
+        && inp.boardOrUniversity is string && inp.boardOrUniversity.size() <= 160
+        && inp.relevantSubjects is list && inp.relevantSubjects.size() <= 20
+        && (inp.relevantSubjects.size() == 0 || inp.relevantSubjects[0] is string)
+        && (inp.obtainedMarks == null || (inp.obtainedMarks is number && inp.obtainedMarks >= 0 && inp.obtainedMarks <= 10000))
+        && (inp.maxMarks == null || (inp.maxMarks is number && inp.maxMarks > 0 && inp.maxMarks <= 10000))
+        && (inp.directPercentage == null || (inp.directPercentage is number && inp.directPercentage >= 0 && inp.directPercentage <= 100))
+        && inp.targetCourseId is string && inp.targetCourseId.size() <= 80
+        && inp.targetCourseTitle is string && inp.targetCourseTitle.size() <= 160
+        && inp.preferredInstitution is string && inp.preferredInstitution.size() <= 160
+        && inp.admissionCategory is string && inp.admissionCategory.size() <= 80;
+    }
+
+    function isValidAdmissionEligibilityEval(ev) {
+      return ev is map
+        && ev.keys().hasAll([
+          'status',
+          'computedPercentage',
+          'percentageCalculationNote',
+          'criteriaConfigured',
+          'criteriaNotice',
+          'satisfiedCriteria',
+          'unmetCriteria',
+          'unverifiedCriteria',
+          'guidanceSummary',
+          'disclaimer'
+        ])
+        && ev.keys().hasOnly([
+          'status',
+          'computedPercentage',
+          'percentageCalculationNote',
+          'criteriaConfigured',
+          'criteriaNotice',
+          'satisfiedCriteria',
+          'unmetCriteria',
+          'unverifiedCriteria',
+          'guidanceSummary',
+          'disclaimer'
+        ])
+        && ev.status in ['eligible', 'potentially_eligible', 'insufficient_information', 'criteria_unavailable']
+        && (ev.computedPercentage == null || (ev.computedPercentage is number && ev.computedPercentage >= 0 && ev.computedPercentage <= 100))
+        && ev.percentageCalculationNote is string && ev.percentageCalculationNote.size() <= 300
+        && ev.criteriaConfigured is bool
+        && ev.criteriaNotice is string && ev.criteriaNotice.size() <= 400
+        && ev.satisfiedCriteria is list && ev.satisfiedCriteria.size() <= 20
+        && (ev.satisfiedCriteria.size() == 0 || ev.satisfiedCriteria[0] is string)
+        && ev.unmetCriteria is list && ev.unmetCriteria.size() <= 20
+        && (ev.unmetCriteria.size() == 0 || ev.unmetCriteria[0] is string)
+        && ev.unverifiedCriteria is list && ev.unverifiedCriteria.size() <= 20
+        && (ev.unverifiedCriteria.size() == 0 || ev.unverifiedCriteria[0] is string)
+        && ev.guidanceSummary is string && ev.guidanceSummary.size() <= 1000
+        && ev.disclaimer is string && ev.disclaimer.size() <= 500;
+    }
+
+    function isValidAdmissionEligibilityCheck(data, studentId) {
+      return data.keys().hasAll(['ownerId', 'studentId', 'input', 'evaluation', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'studentId', 'input', 'evaluation', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && isValidAdmissionEligibilityInput(data.input)
+        && isValidAdmissionEligibilityEval(data.evaluation)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdmissionChecklist(data, studentId) {
+      return data.keys().hasAll(['ownerId', 'studentId', 'items', 'preparedCount', 'totalCount', 'completionPercentage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'studentId', 'items', 'preparedCount', 'totalCount', 'completionPercentage', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
+        && data.items[0] is map
+        && data.preparedCount is number && data.preparedCount >= 0 && data.preparedCount <= data.totalCount
+        && data.totalCount is number && data.totalCount >= 1 && data.totalCount <= 25
+        && data.completionPercentage is number && data.completionPercentage >= 0 && data.completionPercentage <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Relational Master Gate Helpers ---
     function ownsStudent(studentId) {
       return exists(/databases/$(database)/documents/students/$(studentId))
@@ -781,6 +918,128 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(studentId)
           && isValidId(roadmapId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Admission Conversations Subcollection
+      match /admissionConversations/{conversationId} {
+        allow get: if isValidId(studentId)
+          && isValidId(conversationId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(conversationId)
+          && isValidAdmissionConversation(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(conversationId)
+          && existing().ownerId == request.auth.uid
+          && isValidAdmissionConversation(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'messages',
+            'messageCount',
+            'lastMessagePreview',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(conversationId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Admission Eligibility Checks Subcollection
+      match /admissionEligibilityChecks/{checkId} {
+        allow get: if isValidId(studentId)
+          && isValidId(checkId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(checkId)
+          && isValidAdmissionEligibilityCheck(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(checkId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Admission Document Checklist Subcollection
+      match /admissionChecklists/{checklistId} {
+        allow get: if isValidId(studentId)
+          && isValidId(checklistId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(checklistId)
+          && isValidAdmissionChecklist(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(checklistId)
+          && existing().ownerId == request.auth.uid
+          && isValidAdmissionChecklist(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'items',
+            'preparedCount',
+            'totalCount',
+            'completionPercentage',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(checklistId)
           && existing().ownerId == request.auth.uid
           && ownsStudent(studentId);
       }

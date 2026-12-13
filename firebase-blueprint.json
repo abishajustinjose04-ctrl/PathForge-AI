@@ -534,6 +534,307 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StudentAdmissionConversation": {
+      "title": "StudentAdmissionConversation",
+      "description": "Persisted admission counselor conversation thread scoped to a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "messages": {
+          "type": "array"
+        },
+        "messageCount": {
+          "type": "number"
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 320
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "title",
+        "messages",
+        "messageCount",
+        "lastMessagePreview",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentAdmissionEligibilityCheck": {
+      "title": "StudentAdmissionEligibilityCheck",
+      "description": "Persisted admission eligibility evaluation record scoped to a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "input": {
+          "type": "object"
+        },
+        "evaluation": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "input",
+        "evaluation",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentAdmissionChecklist": {
+      "title": "StudentAdmissionChecklist",
+      "description": "Persisted document preparation checklist state scoped to a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "items": {
+          "type": "array"
+        },
+        "preparedCount": {
+          "type": "number"
+        },
+        "totalCount": {
+          "type": "number"
+        },
+        "completionPercentage": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "items",
+        "preparedCount",
+        "totalCount",
+        "completionPercentage",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentInterviewQuestionSet": {
+      "title": "StudentInterviewQuestionSet",
+      "description": "Personalized interview question set generated via Gemini or curated fallback scoped to a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "targetRole": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "generationMode": { "type": "string", "enum": ["gemini", "curated_fallback"] },
+        "modelUsed": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "projectDescriptionUsed": { "type": "string", "minLength": 0, "maxLength": 1200 },
+        "questions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "title",
+        "targetRole",
+        "category",
+        "difficulty",
+        "generationMode",
+        "modelUsed",
+        "projectDescriptionUsed",
+        "questions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentInterviewPracticeSession": {
+      "title": "StudentInterviewPracticeSession",
+      "description": "Interactive interview practice session with saved attempts, review flags, optional timer, and evaluation summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionSetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "targetRole": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "status": { "type": "string", "enum": ["in_progress", "completed"] },
+        "timerMinutes": { "type": ["number", "null"] },
+        "questions": { "type": "array" },
+        "attempts": { "type": "array" },
+        "answeredCount": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "evaluatedCount": { "type": "number" },
+        "averageScore": { "type": ["number", "null"] },
+        "startedAtMs": { "type": "number" },
+        "completedAtMs": { "type": ["number", "null"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "questionSetId",
+        "title",
+        "targetRole",
+        "category",
+        "difficulty",
+        "status",
+        "timerMinutes",
+        "questions",
+        "attempts",
+        "answeredCount",
+        "totalQuestions",
+        "evaluatedCount",
+        "averageScore",
+        "startedAtMs",
+        "completedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentInterviewEvaluation": {
+      "title": "StudentInterviewEvaluation",
+      "description": "Saved answer evaluation across 6 rubric dimensions scoped to a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionType": { "type": "string", "enum": ["practice", "mock"] },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "questionText": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "studentAnswer": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "evaluation": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "sessionId",
+        "sessionType",
+        "questionId",
+        "questionText",
+        "category",
+        "difficulty",
+        "studentAnswer",
+        "evaluation",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentMockInterview": {
+      "title": "StudentMockInterview",
+      "description": "AI mock interview session with adaptive follow-up turns, status preservation, and final coaching report.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "targetRole": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "interviewType": { "type": "string", "enum": ["Technical", "HR", "Behavioral", "Mixed"] },
+        "questionCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["in_progress", "completed", "exited"] },
+        "questions": { "type": "array" },
+        "turns": { "type": "array" },
+        "currentQuestionIndex": { "type": "number" },
+        "generationMode": { "type": "string", "enum": ["gemini", "curated_fallback"] },
+        "modelUsed": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "report": { "type": ["object", "null"] },
+        "startedAtMs": { "type": "number" },
+        "completedAtMs": { "type": ["number", "null"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "title",
+        "targetRole",
+        "difficulty",
+        "interviewType",
+        "questionCount",
+        "status",
+        "questions",
+        "turns",
+        "currentQuestionIndex",
+        "generationMode",
+        "modelUsed",
+        "report",
+        "startedAtMs",
+        "completedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -560,6 +861,34 @@
     "/students/{studentId}/learningRoadmaps/{roadmapId}": {
       "schema": { "$ref": "#/entities/StudentLearningRoadmap" },
       "description": "Saved personalized learning roadmaps and interactive progress states scoped under a student document."
+    },
+    "/students/{studentId}/admissionConversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/StudentAdmissionConversation" },
+      "description": "Saved AI admission counselor conversation threads scoped under a student document."
+    },
+    "/students/{studentId}/admissionEligibilityChecks/{checkId}": {
+      "schema": { "$ref": "#/entities/StudentAdmissionEligibilityCheck" },
+      "description": "Saved admission eligibility assessment history scoped under a student document."
+    },
+    "/students/{studentId}/admissionChecklists/{checklistId}": {
+      "schema": { "$ref": "#/entities/StudentAdmissionChecklist" },
+      "description": "Saved admission document preparation checklist progress scoped under a student document."
+    },
+    "/students/{studentId}/interviewQuestionSets/{questionSetId}": {
+      "schema": { "$ref": "#/entities/StudentInterviewQuestionSet" },
+      "description": "Saved personalized interview question sets scoped under a student document."
+    },
+    "/students/{studentId}/interviewPracticeSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudentInterviewPracticeSession" },
+      "description": "Saved interactive interview practice sessions scoped under a student document."
+    },
+    "/students/{studentId}/interviewEvaluations/{evaluationId}": {
+      "schema": { "$ref": "#/entities/StudentInterviewEvaluation" },
+      "description": "Saved answer evaluation rubrics scoped under a student document."
+    },
+    "/students/{studentId}/mockInterviews/{mockId}": {
+      "schema": { "$ref": "#/entities/StudentMockInterview" },
+      "description": "Saved mock interview transcripts and final reports scoped under a student document."
     },
     "/aiSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/AiSession" },

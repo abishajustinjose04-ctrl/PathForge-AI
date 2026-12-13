@@ -1,7 +1,13 @@
 import type {
   AdmissionChatAnswerPayload,
   CareerAiExplanationPayload,
+  InterviewAnswerEvaluationPayload,
+  InterviewCategory,
+  InterviewDifficulty,
+  InterviewQuestionItem,
   LearningPreferences,
+  MockInterviewReport,
+  MockInterviewType,
   ResumeAnalyzeResponse,
   RoadmapMilestone,
   RoadmapPortfolioCapstone,
@@ -243,9 +249,20 @@ export async function explainCareerRecommendations(
   return data as CareerAiExplanationPayload;
 }
 
+export class AdmissionApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "AdmissionApiError";
+    this.status = status;
+  }
+}
+
 export interface AdmissionAskClientPayload {
   question: string;
   studentContext?: string;
+  conversationHistory?: Array<{ role: "student" | "assistant"; text: string }>;
 }
 
 export async function askAdmissionQuestion(
@@ -262,11 +279,17 @@ export async function askAdmissionQuestion(
   };
 
   if (!response.ok) {
-    throw new Error(data.error || `Admission assistant request failed (${response.status})`);
+    throw new AdmissionApiError(
+      data.error || `Admission assistant request failed (${response.status})`,
+      response.status
+    );
   }
 
   if (!data.answerSummary) {
-    throw new Error("The admission assistant returned an empty answer. Please try again.");
+    throw new AdmissionApiError(
+      "The admission assistant returned an empty answer. Please try again.",
+      502
+    );
   }
 
   return {
@@ -277,6 +300,173 @@ export async function askAdmissionQuestion(
     actionSteps: data.actionSteps ?? [],
     uncertaintyNote: data.uncertaintyNote ?? "",
     model: data.model ?? "gemini",
+    generationMode: data.generationMode === "gemini" ? "gemini" : "deterministic_fallback",
+    matchedFaqIds: data.matchedFaqIds ?? [],
+    followUpSuggestions: data.followUpSuggestions ?? [],
   } satisfies AdmissionChatAnswerPayload;
 }
+
+export class InterviewApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "InterviewApiError";
+    this.status = status;
+  }
+}
+
+export interface GenerateInterviewQuestionsClientPayload {
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  targetRole: string;
+  count: number;
+  mockType?: MockInterviewType;
+  studentContext?: string;
+  skills?: string[];
+  projects?: Array<{
+    name: string;
+    description: string;
+    technologies: string[];
+  }>;
+  customProjectDescription?: string;
+}
+
+export interface GenerateInterviewQuestionsClientResponse {
+  questions: InterviewQuestionItem[];
+  generationMode: "gemini";
+  modelUsed: string;
+}
+
+export async function generateInterviewQuestionsApi(
+  payload: GenerateInterviewQuestionsClientPayload
+): Promise<GenerateInterviewQuestionsClientResponse> {
+  const response = await fetch("/api/interview/generate-questions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as Partial<
+    GenerateInterviewQuestionsClientResponse
+  > & { error?: string };
+
+  if (!response.ok || !Array.isArray(data.questions)) {
+    throw new InterviewApiError(
+      data.error || `Interview question generation failed (${response.status})`,
+      response.status
+    );
+  }
+
+  return data as GenerateInterviewQuestionsClientResponse;
+}
+
+export interface EvaluateInterviewAnswerClientPayload {
+  questionText: string;
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  targetRole?: string;
+  studentAnswer: string;
+  studentContext?: string;
+}
+
+export async function evaluateInterviewAnswerApi(
+  payload: EvaluateInterviewAnswerClientPayload
+): Promise<InterviewAnswerEvaluationPayload> {
+  const response = await fetch("/api/interview/evaluate-answer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as Partial<
+    InterviewAnswerEvaluationPayload
+  > & { error?: string };
+
+  if (!response.ok || !data.evaluationMode) {
+    throw new InterviewApiError(
+      data.error || `Answer evaluation failed (${response.status})`,
+      response.status
+    );
+  }
+
+  return data as InterviewAnswerEvaluationPayload;
+}
+
+export interface GenerateMockFollowUpClientPayload {
+  targetRole: string;
+  interviewType: MockInterviewType;
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  previousQuestion: string;
+  previousAnswer: string;
+  recentTurns?: Array<{ questionText: string; studentAnswer: string }>;
+}
+
+export interface GenerateMockFollowUpClientResponse {
+  followUpQuestion: string;
+  focusTopic: string;
+  generationMode: "gemini";
+  modelUsed: string;
+}
+
+export async function generateMockFollowUpApi(
+  payload: GenerateMockFollowUpClientPayload
+): Promise<GenerateMockFollowUpClientResponse> {
+  const response = await fetch("/api/interview/mock-followup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as Partial<
+    GenerateMockFollowUpClientResponse
+  > & { error?: string };
+
+  if (!response.ok || !data.followUpQuestion) {
+    throw new InterviewApiError(
+      data.error || `Mock follow-up generation failed (${response.status})`,
+      response.status
+    );
+  }
+
+  return data as GenerateMockFollowUpClientResponse;
+}
+
+export interface GenerateMockReportClientPayload {
+  targetRole: string;
+  interviewType: MockInterviewType;
+  difficulty: InterviewDifficulty;
+  turns: Array<{
+    questionText: string;
+    category: InterviewCategory;
+    difficulty: InterviewDifficulty;
+    isFollowUp: boolean;
+    studentAnswer: string;
+  }>;
+}
+
+export async function generateMockInterviewReportApi(
+  payload: GenerateMockReportClientPayload
+): Promise<MockInterviewReport> {
+  const response = await fetch("/api/interview/mock-report", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as Partial<MockInterviewReport> & {
+    error?: string;
+  };
+
+  if (!response.ok || !data.summary) {
+    throw new InterviewApiError(
+      data.error || `Mock interview report generation failed (${response.status})`,
+      response.status
+    );
+  }
+
+  return data as MockInterviewReport;
+}
+
 

@@ -24,6 +24,17 @@ import {
   RoadmapGenerateError,
   type RoadmapGenerateRequest,
 } from "./server/roadmapGenerator.ts";
+import {
+  evaluateInterviewAnswer,
+  generateInterviewQuestions,
+  generateMockFollowUp,
+  generateMockInterviewReport,
+  InterviewAssistantError,
+  type EvaluateInterviewAnswerRequest,
+  type GenerateInterviewQuestionsRequest,
+  type GenerateMockFollowUpRequest,
+  type GenerateMockReportRequest,
+} from "./server/interviewAssistant.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -178,6 +189,71 @@ async function startServer() {
       const message =
         error instanceof Error ? error.message : "Failed to generate learning roadmap.";
       console.error("Roadmap generator server error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  // Server-side Module 7: AI Interview Preparation Assistant endpoints
+  app.post("/api/interview/generate-questions", async (req, res) => {
+    try {
+      const payload = req.body as GenerateInterviewQuestionsRequest;
+      const result = await generateInterviewQuestions(payload);
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof InterviewAssistantError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message =
+        error instanceof Error ? error.message : "Failed to generate interview questions.";
+      console.error("Interview question generator error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/interview/evaluate-answer", async (req, res) => {
+    try {
+      const payload = req.body as EvaluateInterviewAnswerRequest;
+      const result = await evaluateInterviewAnswer(payload);
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof InterviewAssistantError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message =
+        error instanceof Error ? error.message : "Failed to evaluate interview answer.";
+      console.error("Interview answer evaluation error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/interview/mock-followup", async (req, res) => {
+    try {
+      const payload = req.body as GenerateMockFollowUpRequest;
+      const result = await generateMockFollowUp(payload);
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof InterviewAssistantError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message =
+        error instanceof Error ? error.message : "Failed to generate mock follow-up.";
+      console.error("Interview mock follow-up error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post("/api/interview/mock-report", async (req, res) => {
+    try {
+      const payload = req.body as GenerateMockReportRequest;
+      const result = await generateMockInterviewReport(payload);
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof InterviewAssistantError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message =
+        error instanceof Error ? error.message : "Failed to generate mock interview report.";
+      console.error("Interview mock report error:", message);
       return res.status(500).json({ error: message });
     }
   });

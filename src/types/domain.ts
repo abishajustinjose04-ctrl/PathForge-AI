@@ -485,6 +485,10 @@ export interface AdmissionChatAnswerPayload {
   actionSteps: string[];
   uncertaintyNote: string;
   model: string;
+  generationMode?: "gemini" | "deterministic_fallback";
+  matchedFaqIds?: string[];
+  followUpSuggestions?: string[];
+  fallbackReason?: string;
 }
 
 export interface AdmissionProfileData {
@@ -518,4 +522,325 @@ export interface StudentAdmissionSession extends StudentAiSession {
   admissionProfile: AdmissionProfileData | null;
   checklistTasks: AdmissionChecklistTask[];
 }
+
+export type AdmissionQualificationLevel =
+  | "High School / Class 12"
+  | "Diploma / Polytechnic"
+  | "Undergraduate Degree"
+  | "Graduate / Master's"
+  | "Bootcamp / Equivalent";
+
+export type AdmissionEligibilityStatus =
+  | "eligible"
+  | "potentially_eligible"
+  | "insufficient_information"
+  | "criteria_unavailable";
+
+export interface AdmissionCriterionRule {
+  id: string;
+  courseId: string;
+  courseTitle: string;
+  institutionName: string;
+  qualificationRequired: AdmissionQualificationLevel;
+  minimumPercentage: number | null;
+  requiredSubjects: string[];
+  notes: string;
+  isVerifiedOfficialRule: boolean;
+}
+
+export interface AdmissionEligibilityInput {
+  qualificationLevel: AdmissionQualificationLevel | "";
+  boardOrUniversity: string;
+  relevantSubjects: string[];
+  obtainedMarks: number | null;
+  maxMarks: number | null;
+  directPercentage: number | null;
+  targetCourseId: string;
+  targetCourseTitle: string;
+  preferredInstitution: string;
+  admissionCategory: string;
+}
+
+export interface AdmissionEligibilityEvaluation {
+  status: AdmissionEligibilityStatus;
+  computedPercentage: number | null;
+  percentageCalculationNote: string;
+  criteriaConfigured: boolean;
+  criteriaNotice: string;
+  satisfiedCriteria: string[];
+  unmetCriteria: string[];
+  unverifiedCriteria: string[];
+  guidanceSummary: string;
+  disclaimer: string;
+}
+
+export interface StudentAdmissionEligibilityCheck {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  input: AdmissionEligibilityInput;
+  evaluation: AdmissionEligibilityEvaluation;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface AdmissionSampleCourse {
+  id: string;
+  title: string;
+  qualificationLevel: "Undergraduate" | "Graduate" | "Diploma / Certificate";
+  stream: string;
+  subjectRequirements: string[];
+  overview: string;
+  careerPathways: string[];
+  typicalSkillsRequired: string[];
+  relatedStreams: string[];
+  isSampleCatalogue: true;
+}
+
+export type AdmissionDocumentCategory =
+  | "Academic"
+  | "Identity & Photos"
+  | "Certificates"
+  | "Entrance & Applications";
+
+export type AdmissionDocumentStatus = "prepared" | "pending";
+
+export interface AdmissionDocumentChecklistItem {
+  id: string;
+  title: string;
+  category: AdmissionDocumentCategory;
+  description: string;
+  applicabilityNote: string;
+  status: AdmissionDocumentStatus;
+  updatedAtMs: number;
+}
+
+export interface StudentAdmissionChecklist {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  items: AdmissionDocumentChecklistItem[];
+  preparedCount: number;
+  totalCount: number;
+  completionPercentage: number;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type AdmissionFaqCategory =
+  | "Application Process"
+  | "Eligibility"
+  | "Documents"
+  | "Entrance Examinations"
+  | "Course Selection"
+  | "Scholarships"
+  | "Admission Deadlines";
+
+export interface AdmissionFaqItem {
+  id: string;
+  category: AdmissionFaqCategory;
+  question: string;
+  verifiedAnswer: string;
+  verificationScope: string;
+  officialVerificationReminder: string;
+  keywords: string[];
+}
+
+export interface AdmissionConversationTurn {
+  id: string;
+  role: "student" | "assistant";
+  text: string;
+  answer?: AdmissionChatAnswerPayload;
+  timestampMs: number;
+}
+
+export interface StudentAdmissionConversation {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  title: string;
+  messages: AdmissionConversationTurn[];
+  messageCount: number;
+  lastMessagePreview: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+// --- Module 7: AI Interview Preparation Assistant ---
+
+export type InterviewCategory =
+  | "Programming Fundamentals"
+  | "Data Structures & Algorithms"
+  | "Object-Oriented Programming"
+  | "Database Management Systems"
+  | "Operating Systems"
+  | "Computer Networks"
+  | "Web Development"
+  | "Java"
+  | "Python"
+  | "React"
+  | "Backend Development"
+  | "AI & Machine Learning"
+  | "Project-Based Questions"
+  | "Behavioral Questions"
+  | "HR Questions";
+
+export type InterviewDifficulty = "Beginner" | "Intermediate" | "Advanced";
+
+export type MockInterviewType = "Technical" | "HR" | "Behavioral" | "Mixed";
+
+export type InterviewGenerationMode = "gemini" | "curated_fallback";
+
+export type InterviewEvaluationMode =
+  | "gemini"
+  | "deterministic_rubric"
+  | "pending_evaluation";
+
+export interface InterviewQuestionItem {
+  id: string;
+  question: string;
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  source: "ai_generated" | "curated_fallback" | "resume_project";
+  focusTopic: string;
+  groundingNote: string;
+  projectReference?: string;
+}
+
+export interface StudentInterviewQuestionSet {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  title: string;
+  targetRole: string;
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  generationMode: InterviewGenerationMode;
+  modelUsed: string;
+  projectDescriptionUsed: string;
+  questions: InterviewQuestionItem[];
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface InterviewDimensionScores {
+  technicalCorrectness: number;
+  conceptualUnderstanding: number;
+  clarity: number;
+  completeness: number;
+  practicalApplication: number;
+  communicationQuality: number;
+}
+
+export interface InterviewAnswerEvaluationPayload {
+  evaluationMode: InterviewEvaluationMode;
+  modelUsed: string;
+  overallScore: number | null;
+  dimensionScores: InterviewDimensionScores | null;
+  strengths: string[];
+  missingConcepts: string[];
+  improvements: string[];
+  suggestedStrongerAnswer: string;
+  followUpQuestion: string;
+  educationalNotice: string;
+  fallbackReason?: string;
+}
+
+export interface StudentInterviewEvaluation {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  sessionId: string;
+  sessionType: "practice" | "mock";
+  questionId: string;
+  questionText: string;
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  studentAnswer: string;
+  evaluation: InterviewAnswerEvaluationPayload;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface PracticeQuestionAttempt {
+  questionId: string;
+  answerText: string;
+  markedForReview: boolean;
+  savedAtMs: number;
+  evaluationId?: string;
+}
+
+export interface StudentInterviewPracticeSession {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  questionSetId: string;
+  title: string;
+  targetRole: string;
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  status: "in_progress" | "completed";
+  timerMinutes: number | null;
+  questions: InterviewQuestionItem[];
+  attempts: PracticeQuestionAttempt[];
+  answeredCount: number;
+  totalQuestions: number;
+  evaluatedCount: number;
+  averageScore: number | null;
+  startedAtMs: number;
+  completedAtMs: number | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface MockInterviewTurn {
+  id: string;
+  questionIndex: number;
+  questionId: string;
+  questionText: string;
+  category: InterviewCategory;
+  difficulty: InterviewDifficulty;
+  isFollowUp: boolean;
+  followUpToQuestionId?: string;
+  studentAnswer: string;
+  answeredAtMs: number;
+}
+
+export interface MockInterviewReport {
+  overallScore: number | null;
+  summary: string;
+  strengths: string[];
+  areasForImprovement: string[];
+  conceptsToRevise: string[];
+  communicationFeedback: string[];
+  recommendedNextCategory: InterviewCategory;
+  evaluationMode: InterviewEvaluationMode;
+  modelUsed: string;
+  educationalNotice: string;
+  fallbackReason?: string;
+}
+
+export interface StudentMockInterview {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  title: string;
+  targetRole: string;
+  difficulty: InterviewDifficulty;
+  interviewType: MockInterviewType;
+  questionCount: number;
+  status: "in_progress" | "completed" | "exited";
+  questions: InterviewQuestionItem[];
+  turns: MockInterviewTurn[];
+  currentQuestionIndex: number;
+  generationMode: InterviewGenerationMode;
+  modelUsed: string;
+  report: MockInterviewReport | null;
+  startedAtMs: number;
+  completedAtMs: number | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+
 

@@ -19,6 +19,10 @@ import type {
   AdmissionChatAnswerPayload,
   AdmissionChatMessage,
   AdmissionChecklistTask,
+  AdmissionConversationTurn,
+  AdmissionDocumentChecklistItem,
+  AdmissionEligibilityEvaluation,
+  AdmissionEligibilityInput,
   AdmissionProfileData,
   CareerAiExplanationPayload,
   CareerComponentAvailability,
@@ -26,18 +30,34 @@ import type {
   CareerRecommendationItem,
   CareerSourceSummary,
   CreateStudentInput,
+  InterviewAnswerEvaluationPayload,
+  InterviewCategory,
+  InterviewDifficulty,
+  InterviewGenerationMode,
+  InterviewQuestionItem,
   LearningPreferences,
+  MockInterviewReport,
+  MockInterviewTurn,
+  MockInterviewType,
+  PracticeQuestionAttempt,
   ResumeAnalysisPayload,
   RoadmapMilestone,
   RoadmapPortfolioCapstone,
   RoadmapProgressSummary,
   RoadmapSkillGapSummary,
   RoadmapStage,
+  StudentAdmissionChecklist,
+  StudentAdmissionConversation,
+  StudentAdmissionEligibilityCheck,
   StudentAdmissionSession,
   StudentAssessment,
   StudentAssessmentInput,
   StudentCareerRecommendation,
+  StudentInterviewEvaluation,
+  StudentInterviewPracticeSession,
+  StudentInterviewQuestionSet,
   StudentLearningRoadmap,
+  StudentMockInterview,
   StudentResumeAnalysis,
   UpdateStudentInput,
   UserProfile,
@@ -1607,4 +1627,1163 @@ export async function deleteAdmissionSessionRecord(sessionId: string): Promise<v
 }
 
 export type { AdmissionSessionSnapshot };
+
+// --- Admission Assistant Student Subcollections ---
+
+function sanitizeAdmissionAnswerPayload(
+  answer: AdmissionChatAnswerPayload | undefined
+): Record<string, unknown> | undefined {
+  if (!answer) return undefined;
+  const payload: Record<string, unknown> = {
+    answerSummary: clampString(answer.answerSummary, 3000) || "Admission guidance summary.",
+    keyPoints: (answer.keyPoints ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    verifiedInformation: (answer.verifiedInformation ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    generalGuidance: (answer.generalGuidance ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    actionSteps: (answer.actionSteps ?? [])
+      .slice(0, 6)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    uncertaintyNote: clampString(answer.uncertaintyNote, 1000),
+    model: clampString(answer.model, 80) || "gemini",
+  };
+  if (answer.generationMode === "gemini" || answer.generationMode === "deterministic_fallback") {
+    payload.generationMode = answer.generationMode;
+  }
+  if (Array.isArray(answer.matchedFaqIds) && answer.matchedFaqIds.length > 0) {
+    payload.matchedFaqIds = answer.matchedFaqIds
+      .slice(0, 8)
+      .map((s) => clampString(s, 60))
+      .filter(Boolean);
+  }
+  if (Array.isArray(answer.followUpSuggestions) && answer.followUpSuggestions.length > 0) {
+    payload.followUpSuggestions = answer.followUpSuggestions
+      .slice(0, 4)
+      .map((s) => clampString(s, 140))
+      .filter(Boolean);
+  }
+  if (typeof answer.fallbackReason === "string" && answer.fallbackReason.trim()) {
+    payload.fallbackReason = clampString(answer.fallbackReason, 240);
+  }
+  return payload;
+}
+
+function sanitizeConversationTurns(turns: AdmissionConversationTurn[]): Record<string, unknown>[] {
+  return turns.slice(-40).map((turn, idx) => {
+    const cleanAnswer = sanitizeAdmissionAnswerPayload(turn.answer);
+    const out: Record<string, unknown> = {
+      id: clampString(turn.id, 60) || `turn-${idx + 1}`,
+      role: turn.role === "assistant" ? "assistant" : "student",
+      text: clampString(turn.text, 3000) || "Admission message",
+      timestampMs:
+        typeof turn.timestampMs === "number" && Number.isFinite(turn.timestampMs)
+          ? turn.timestampMs
+          : Date.now(),
+    };
+    if (cleanAnswer) {
+      out.answer = cleanAnswer;
+    }
+    return out;
+  });
+}
+
+export function buildAdmissionConversationPayload(
+  ownerId: string,
+  studentId: string,
+  input: {
+    title: string;
+    messages: AdmissionConversationTurn[];
+  }
+) {
+  const sanitizedMessages = sanitizeConversationTurns(input.messages);
+  const lastTurn = sanitizedMessages[sanitizedMessages.length - 1];
+  const lastPreview = clampString(
+    typeof lastTurn?.text === "string" ? lastTurn.text : input.title,
+    320
+  );
+
+  return {
+    ownerId,
+    studentId,
+    title: clampString(input.title, 160) || "Admission Guidance Chat",
+    messages: sanitizedMessages,
+    messageCount: sanitizedMessages.length,
+    lastMessagePreview: lastPreview,
+  };
+}
+
+export async function listStudentAdmissionConversations(
+  ownerId: string,
+  studentId: string
+): Promise<StudentAdmissionConversation[]> {
+  const path = `students/${studentId}/admissionConversations`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "admissionConversations"),
+      where("ownerId", "==", ownerId),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentAdmissionConversation, "id">),
+      }))
+      .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createAdmissionConversationRecord(
+  ownerId: string,
+  studentId: string,
+  input: { title: string; messages: AdmissionConversationTurn[] }
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save an admission conversation.");
+  }
+  const path = `students/${studentId}/admissionConversations`;
+  const payload = buildAdmissionConversationPayload(ownerId, studentId, input);
+  try {
+    const docRef = await addDoc(
+      collection(db, "students", studentId, "admissionConversations"),
+      {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateAdmissionConversationRecord(
+  studentId: string,
+  conversationId: string,
+  input: { title: string; messages: AdmissionConversationTurn[] }
+): Promise<void> {
+  if (!studentId || !conversationId) {
+    throw new Error("Student ID and conversation ID are required.");
+  }
+  const path = `students/${studentId}/admissionConversations/${conversationId}`;
+  const sanitizedMessages = sanitizeConversationTurns(input.messages);
+  const lastTurn = sanitizedMessages[sanitizedMessages.length - 1];
+  const lastPreview = clampString(
+    typeof lastTurn?.text === "string" ? lastTurn.text : input.title,
+    320
+  );
+
+  try {
+    await updateDoc(
+      doc(db, "students", studentId, "admissionConversations", conversationId),
+      {
+        title: clampString(input.title, 160) || "Admission Guidance Chat",
+        messages: sanitizedMessages,
+        messageCount: sanitizedMessages.length,
+        lastMessagePreview: lastPreview,
+        updatedAt: serverTimestamp(),
+      }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdmissionConversationRecord(
+  studentId: string,
+  conversationId: string
+): Promise<void> {
+  const path = `students/${studentId}/admissionConversations/${conversationId}`;
+  try {
+    await deleteDoc(
+      doc(db, "students", studentId, "admissionConversations", conversationId)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function buildAdmissionEligibilityCheckPayload(
+  ownerId: string,
+  studentId: string,
+  input: AdmissionEligibilityInput,
+  evaluation: AdmissionEligibilityEvaluation
+) {
+  const cleanObtained =
+    typeof input.obtainedMarks === "number" && Number.isFinite(input.obtainedMarks)
+      ? Math.min(10000, Math.max(0, input.obtainedMarks))
+      : null;
+  const cleanMax =
+    typeof input.maxMarks === "number" && Number.isFinite(input.maxMarks) && input.maxMarks > 0
+      ? Math.min(10000, input.maxMarks)
+      : null;
+  const cleanDirect =
+    typeof input.directPercentage === "number" && Number.isFinite(input.directPercentage)
+      ? Math.min(100, Math.max(0, input.directPercentage))
+      : null;
+  const cleanComputed =
+    typeof evaluation.computedPercentage === "number" &&
+    Number.isFinite(evaluation.computedPercentage)
+      ? Math.min(100, Math.max(0, evaluation.computedPercentage))
+      : null;
+
+  return {
+    ownerId,
+    studentId,
+    input: {
+      qualificationLevel: clampString(input.qualificationLevel, 80),
+      boardOrUniversity: clampString(input.boardOrUniversity, 160),
+      relevantSubjects: (input.relevantSubjects ?? [])
+        .slice(0, 20)
+        .map((s) => clampString(s, 60))
+        .filter(Boolean),
+      obtainedMarks: cleanObtained,
+      maxMarks: cleanMax,
+      directPercentage: cleanDirect,
+      targetCourseId: clampString(input.targetCourseId, 80),
+      targetCourseTitle: clampString(input.targetCourseTitle, 160),
+      preferredInstitution: clampString(input.preferredInstitution, 160),
+      admissionCategory: clampString(input.admissionCategory, 80),
+    },
+    evaluation: {
+      status: evaluation.status,
+      computedPercentage: cleanComputed,
+      percentageCalculationNote: clampString(evaluation.percentageCalculationNote, 300),
+      criteriaConfigured: Boolean(evaluation.criteriaConfigured),
+      criteriaNotice: clampString(evaluation.criteriaNotice, 400),
+      satisfiedCriteria: (evaluation.satisfiedCriteria ?? [])
+        .slice(0, 20)
+        .map((s) => clampString(s, 240))
+        .filter(Boolean),
+      unmetCriteria: (evaluation.unmetCriteria ?? [])
+        .slice(0, 20)
+        .map((s) => clampString(s, 240))
+        .filter(Boolean),
+      unverifiedCriteria: (evaluation.unverifiedCriteria ?? [])
+        .slice(0, 20)
+        .map((s) => clampString(s, 240))
+        .filter(Boolean),
+      guidanceSummary: clampString(evaluation.guidanceSummary, 1000),
+      disclaimer: clampString(evaluation.disclaimer, 500),
+    },
+  };
+}
+
+export async function listStudentAdmissionEligibilityChecks(
+  ownerId: string,
+  studentId: string
+): Promise<StudentAdmissionEligibilityCheck[]> {
+  const path = `students/${studentId}/admissionEligibilityChecks`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "admissionEligibilityChecks"),
+      where("ownerId", "==", ownerId),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentAdmissionEligibilityCheck, "id">),
+      }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createAdmissionEligibilityCheckRecord(
+  ownerId: string,
+  studentId: string,
+  input: AdmissionEligibilityInput,
+  evaluation: AdmissionEligibilityEvaluation
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save an eligibility check.");
+  }
+  const path = `students/${studentId}/admissionEligibilityChecks`;
+  const payload = buildAdmissionEligibilityCheckPayload(
+    ownerId,
+    studentId,
+    input,
+    evaluation
+  );
+  try {
+    const docRef = await addDoc(
+      collection(db, "students", studentId, "admissionEligibilityChecks"),
+      {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteAdmissionEligibilityCheckRecord(
+  studentId: string,
+  checkId: string
+): Promise<void> {
+  const path = `students/${studentId}/admissionEligibilityChecks/${checkId}`;
+  try {
+    await deleteDoc(
+      doc(db, "students", studentId, "admissionEligibilityChecks", checkId)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function buildAdmissionChecklistPayload(
+  ownerId: string,
+  studentId: string,
+  items: AdmissionDocumentChecklistItem[]
+) {
+  const sanitizedItems: AdmissionDocumentChecklistItem[] = items
+    .slice(0, 25)
+    .map((item, idx) => ({
+      id: clampString(item.id, 60) || `doc-${idx + 1}`,
+      title: clampString(item.title, 160) || `Document ${idx + 1}`,
+      category:
+        item.category === "Identity & Photos" ||
+        item.category === "Certificates" ||
+        item.category === "Entrance & Applications"
+          ? item.category
+          : "Academic",
+      description: clampString(item.description, 400),
+      applicabilityNote: clampString(item.applicabilityNote, 240),
+      status: item.status === "prepared" ? "prepared" : "pending",
+      updatedAtMs:
+        typeof item.updatedAtMs === "number" && Number.isFinite(item.updatedAtMs)
+          ? item.updatedAtMs
+          : Date.now(),
+    }));
+
+  const totalCount = sanitizedItems.length;
+  const preparedCount = sanitizedItems.filter((i) => i.status === "prepared").length;
+  const completionPercentage =
+    totalCount > 0 ? Math.round((preparedCount / totalCount) * 100) : 0;
+
+  return {
+    ownerId,
+    studentId,
+    items: sanitizedItems,
+    preparedCount,
+    totalCount,
+    completionPercentage,
+  };
+}
+
+export async function getStudentAdmissionChecklist(
+  ownerId: string,
+  studentId: string
+): Promise<StudentAdmissionChecklist | null> {
+  const path = `students/${studentId}/admissionChecklists`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "admissionChecklists"),
+      where("ownerId", "==", ownerId),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+    const docSnap = snap.docs[0];
+    return {
+      id: docSnap.id,
+      ...(docSnap.data() as Omit<StudentAdmissionChecklist, "id">),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveStudentAdmissionChecklist(
+  ownerId: string,
+  studentId: string,
+  items: AdmissionDocumentChecklistItem[],
+  existingChecklistId?: string | null
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save document checklist progress.");
+  }
+  const payload = buildAdmissionChecklistPayload(ownerId, studentId, items);
+  if (payload.items.length === 0) {
+    throw new Error("Checklist must contain at least one document item.");
+  }
+
+  if (existingChecklistId) {
+    const path = `students/${studentId}/admissionChecklists/${existingChecklistId}`;
+    try {
+      await updateDoc(
+        doc(db, "students", studentId, "admissionChecklists", existingChecklistId),
+        {
+          items: payload.items,
+          preparedCount: payload.preparedCount,
+          totalCount: payload.totalCount,
+          completionPercentage: payload.completionPercentage,
+          updatedAt: serverTimestamp(),
+        }
+      );
+      return existingChecklistId;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  } else {
+    const path = `students/${studentId}/admissionChecklists`;
+    try {
+      const docRef = await addDoc(
+        collection(db, "students", studentId, "admissionChecklists"),
+        {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }
+      );
+      return docRef.id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+}
+
+// --- Module 7: AI Interview Preparation Assistant Subcollections ---
+
+const VALID_INTERVIEW_CATEGORIES: InterviewCategory[] = [
+  "Programming Fundamentals",
+  "Data Structures & Algorithms",
+  "Object-Oriented Programming",
+  "Database Management Systems",
+  "Operating Systems",
+  "Computer Networks",
+  "Web Development",
+  "Java",
+  "Python",
+  "React",
+  "Backend Development",
+  "AI & Machine Learning",
+  "Project-Based Questions",
+  "Behavioral Questions",
+  "HR Questions",
+];
+
+function sanitizeInterviewCategory(cat: unknown): InterviewCategory {
+  return typeof cat === "string" && VALID_INTERVIEW_CATEGORIES.includes(cat as InterviewCategory)
+    ? (cat as InterviewCategory)
+    : "Programming Fundamentals";
+}
+
+function sanitizeInterviewDifficulty(diff: unknown): InterviewDifficulty {
+  return diff === "Beginner" || diff === "Intermediate" || diff === "Advanced"
+    ? diff
+    : "Intermediate";
+}
+
+function sanitizeInterviewQuestions(
+  questions: InterviewQuestionItem[],
+  maxItems = 10
+): InterviewQuestionItem[] {
+  return questions.slice(0, maxItems).map((q, idx) => {
+    const clean: InterviewQuestionItem = {
+      id: clampString(q.id, 80) || `q-${idx + 1}`,
+      question: clampString(q.question, 600) || `Interview question ${idx + 1}`,
+      category: sanitizeInterviewCategory(q.category),
+      difficulty: sanitizeInterviewDifficulty(q.difficulty),
+      source:
+        q.source === "ai_generated" || q.source === "resume_project"
+          ? q.source
+          : "curated_fallback",
+      focusTopic: clampString(q.focusTopic, 80) || "Core Concept",
+      groundingNote: clampString(q.groundingNote, 240) || "Grounded in student context.",
+    };
+    const projRef = clampString(q.projectReference, 120);
+    if (projRef) {
+      clean.projectReference = projRef;
+    }
+    return clean;
+  });
+}
+
+function sanitizePracticeAttempts(
+  attempts: PracticeQuestionAttempt[]
+): PracticeQuestionAttempt[] {
+  return attempts.slice(0, 10).map((a, idx) => {
+    const clean: PracticeQuestionAttempt = {
+      questionId: clampString(a.questionId, 80) || `q-${idx + 1}`,
+      answerText: clampString(a.answerText, 5000),
+      markedForReview: Boolean(a.markedForReview),
+      savedAtMs:
+        typeof a.savedAtMs === "number" && Number.isFinite(a.savedAtMs)
+          ? a.savedAtMs
+          : Date.now(),
+    };
+    const evalId = clampString(a.evaluationId, 128);
+    if (evalId) {
+      clean.evaluationId = evalId;
+    }
+    return clean;
+  });
+}
+
+function sanitizeEvaluationPayload(
+  evalPayload: InterviewAnswerEvaluationPayload
+): InterviewAnswerEvaluationPayload {
+  const clampScore = (val: unknown): number => {
+    const n = typeof val === "number" ? val : Number(val);
+    return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 0;
+  };
+
+  const dims = evalPayload.dimensionScores
+    ? {
+        technicalCorrectness: clampScore(evalPayload.dimensionScores.technicalCorrectness),
+        conceptualUnderstanding: clampScore(evalPayload.dimensionScores.conceptualUnderstanding),
+        clarity: clampScore(evalPayload.dimensionScores.clarity),
+        completeness: clampScore(evalPayload.dimensionScores.completeness),
+        practicalApplication: clampScore(evalPayload.dimensionScores.practicalApplication),
+        communicationQuality: clampScore(evalPayload.dimensionScores.communicationQuality),
+      }
+    : null;
+
+  const clean: InterviewAnswerEvaluationPayload = {
+    evaluationMode:
+      evalPayload.evaluationMode === "gemini" ||
+      evalPayload.evaluationMode === "deterministic_rubric"
+        ? evalPayload.evaluationMode
+        : "pending_evaluation",
+    modelUsed: clampString(evalPayload.modelUsed, 80) || "pending",
+    overallScore:
+      typeof evalPayload.overallScore === "number" &&
+      Number.isFinite(evalPayload.overallScore)
+        ? Math.min(100, Math.max(0, Math.round(evalPayload.overallScore)))
+        : null,
+    dimensionScores: dims,
+    strengths: (evalPayload.strengths ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    missingConcepts: (evalPayload.missingConcepts ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    improvements: (evalPayload.improvements ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    suggestedStrongerAnswer: clampString(evalPayload.suggestedStrongerAnswer, 2000),
+    followUpQuestion: clampString(evalPayload.followUpQuestion, 500),
+    educationalNotice:
+      clampString(evalPayload.educationalNotice, 600) ||
+      "Educational coaching feedback only.",
+  };
+
+  const fbReason = clampString(evalPayload.fallbackReason, 300);
+  if (fbReason) {
+    clean.fallbackReason = fbReason;
+  }
+  return clean;
+}
+
+function sanitizeMockTurns(turns: MockInterviewTurn[]): MockInterviewTurn[] {
+  return turns.slice(0, 20).map((t, idx) => {
+    const clean: MockInterviewTurn = {
+      id: clampString(t.id, 80) || `turn-${idx + 1}`,
+      questionIndex:
+        typeof t.questionIndex === "number" && Number.isFinite(t.questionIndex)
+          ? Math.max(0, Math.min(19, Math.round(t.questionIndex)))
+          : idx,
+      questionId: clampString(t.questionId, 80) || `q-${idx + 1}`,
+      questionText: clampString(t.questionText, 1000) || "Mock question",
+      category: sanitizeInterviewCategory(t.category),
+      difficulty: sanitizeInterviewDifficulty(t.difficulty),
+      isFollowUp: Boolean(t.isFollowUp),
+      studentAnswer: clampString(t.studentAnswer, 5000),
+      answeredAtMs:
+        typeof t.answeredAtMs === "number" && Number.isFinite(t.answeredAtMs)
+          ? t.answeredAtMs
+          : Date.now(),
+    };
+    const parentQId = clampString(t.followUpToQuestionId, 80);
+    if (parentQId) {
+      clean.followUpToQuestionId = parentQId;
+    }
+    return clean;
+  });
+}
+
+function sanitizeMockReport(report: MockInterviewReport | null): MockInterviewReport | null {
+  if (!report) return null;
+  const clean: MockInterviewReport = {
+    overallScore:
+      typeof report.overallScore === "number" && Number.isFinite(report.overallScore)
+        ? Math.min(100, Math.max(0, Math.round(report.overallScore)))
+        : null,
+    summary: clampString(report.summary, 1500) || "Mock interview completed.",
+    strengths: (report.strengths ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    areasForImprovement: (report.areasForImprovement ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    conceptsToRevise: (report.conceptsToRevise ?? [])
+      .slice(0, 8)
+      .map((s) => clampString(s, 200))
+      .filter(Boolean),
+    communicationFeedback: (report.communicationFeedback ?? [])
+      .slice(0, 6)
+      .map((s) => clampString(s, 240))
+      .filter(Boolean),
+    recommendedNextCategory: sanitizeInterviewCategory(report.recommendedNextCategory),
+    evaluationMode:
+      report.evaluationMode === "gemini" || report.evaluationMode === "deterministic_rubric"
+        ? report.evaluationMode
+        : "pending_evaluation",
+    modelUsed: clampString(report.modelUsed, 80) || "deterministic-rubric-fallback",
+    educationalNotice:
+      clampString(report.educationalNotice, 600) || "Educational coaching feedback only.",
+  };
+  const fbReason = clampString(report.fallbackReason, 300);
+  if (fbReason) {
+    clean.fallbackReason = fbReason;
+  }
+  return clean;
+}
+
+export function buildInterviewQuestionSetPayload(
+  ownerId: string,
+  studentId: string,
+  input: {
+    title: string;
+    targetRole: string;
+    category: InterviewCategory;
+    difficulty: InterviewDifficulty;
+    generationMode: InterviewGenerationMode;
+    modelUsed: string;
+    projectDescriptionUsed?: string;
+    questions: InterviewQuestionItem[];
+  }
+) {
+  const sanitizedQuestions = sanitizeInterviewQuestions(input.questions ?? [], 10);
+  if (sanitizedQuestions.length === 0) {
+    throw new Error("A question set must contain at least one question.");
+  }
+
+  return {
+    ownerId,
+    studentId,
+    title: clampString(input.title, 180) || "Interview Practice Set",
+    targetRole: clampString(input.targetRole, 140) || "Software Engineer",
+    category: sanitizeInterviewCategory(input.category),
+    difficulty: sanitizeInterviewDifficulty(input.difficulty),
+    generationMode:
+      input.generationMode === "gemini" ? ("gemini" as const) : ("curated_fallback" as const),
+    modelUsed: clampString(input.modelUsed, 80) || "curated-question-bank",
+    projectDescriptionUsed: clampString(input.projectDescriptionUsed, 1200),
+    questions: sanitizedQuestions,
+  };
+}
+
+export async function listStudentInterviewQuestionSets(
+  ownerId: string,
+  studentId: string
+): Promise<StudentInterviewQuestionSet[]> {
+  const path = `students/${studentId}/interviewQuestionSets`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "interviewQuestionSets"),
+      where("ownerId", "==", ownerId),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentInterviewQuestionSet, "id">),
+      }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createInterviewQuestionSetRecord(
+  ownerId: string,
+  studentId: string,
+  input: Parameters<typeof buildInterviewQuestionSetPayload>[2]
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save an interview question set.");
+  }
+  const path = `students/${studentId}/interviewQuestionSets`;
+  const payload = buildInterviewQuestionSetPayload(ownerId, studentId, input);
+  try {
+    const docRef = await addDoc(
+      collection(db, "students", studentId, "interviewQuestionSets"),
+      {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteInterviewQuestionSetRecord(
+  studentId: string,
+  questionSetId: string
+): Promise<void> {
+  const path = `students/${studentId}/interviewQuestionSets/${questionSetId}`;
+  try {
+    await deleteDoc(
+      doc(db, "students", studentId, "interviewQuestionSets", questionSetId)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function buildInterviewPracticeSessionPayload(
+  ownerId: string,
+  studentId: string,
+  input: {
+    questionSetId: string;
+    title: string;
+    targetRole: string;
+    category: InterviewCategory;
+    difficulty: InterviewDifficulty;
+    status: "in_progress" | "completed";
+    timerMinutes: number | null;
+    questions: InterviewQuestionItem[];
+    attempts: PracticeQuestionAttempt[];
+    evaluatedCount: number;
+    averageScore: number | null;
+    startedAtMs: number;
+    completedAtMs: number | null;
+  }
+) {
+  const sanitizedQuestions = sanitizeInterviewQuestions(input.questions ?? [], 10);
+  if (sanitizedQuestions.length === 0) {
+    throw new Error("Practice session must contain at least one question.");
+  }
+  const sanitizedAttempts = sanitizePracticeAttempts(input.attempts ?? []);
+  const answeredCount = sanitizedAttempts.filter((a) => a.answerText.trim().length > 0).length;
+
+  return {
+    ownerId,
+    studentId,
+    questionSetId: clampString(input.questionSetId, 128) || "ad-hoc-set",
+    title: clampString(input.title, 180) || "Interview Practice Session",
+    targetRole: clampString(input.targetRole, 140) || "Software Engineer",
+    category: sanitizeInterviewCategory(input.category),
+    difficulty: sanitizeInterviewDifficulty(input.difficulty),
+    status: input.status === "completed" ? ("completed" as const) : ("in_progress" as const),
+    timerMinutes:
+      typeof input.timerMinutes === "number" &&
+      Number.isFinite(input.timerMinutes) &&
+      input.timerMinutes >= 1
+        ? Math.min(120, Math.round(input.timerMinutes))
+        : null,
+    questions: sanitizedQuestions,
+    attempts: sanitizedAttempts,
+    answeredCount: Math.min(10, Math.max(0, answeredCount)),
+    totalQuestions: sanitizedQuestions.length,
+    evaluatedCount: Math.min(10, Math.max(0, Math.round(Number(input.evaluatedCount) || 0))),
+    averageScore:
+      typeof input.averageScore === "number" && Number.isFinite(input.averageScore)
+        ? Math.min(100, Math.max(0, Math.round(input.averageScore)))
+        : null,
+    startedAtMs:
+      typeof input.startedAtMs === "number" && Number.isFinite(input.startedAtMs)
+        ? input.startedAtMs
+        : Date.now(),
+    completedAtMs:
+      typeof input.completedAtMs === "number" && Number.isFinite(input.completedAtMs)
+        ? input.completedAtMs
+        : null,
+  };
+}
+
+export async function listStudentInterviewPracticeSessions(
+  ownerId: string,
+  studentId: string
+): Promise<StudentInterviewPracticeSession[]> {
+  const path = `students/${studentId}/interviewPracticeSessions`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "interviewPracticeSessions"),
+      where("ownerId", "==", ownerId),
+      limit(30)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentInterviewPracticeSession, "id">),
+      }))
+      .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createInterviewPracticeSessionRecord(
+  ownerId: string,
+  studentId: string,
+  input: Parameters<typeof buildInterviewPracticeSessionPayload>[2]
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save a practice session.");
+  }
+  const path = `students/${studentId}/interviewPracticeSessions`;
+  const payload = buildInterviewPracticeSessionPayload(ownerId, studentId, input);
+  try {
+    const docRef = await addDoc(
+      collection(db, "students", studentId, "interviewPracticeSessions"),
+      {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateInterviewPracticeSessionRecord(
+  studentId: string,
+  sessionId: string,
+  input: {
+    attempts: PracticeQuestionAttempt[];
+    evaluatedCount: number;
+    averageScore: number | null;
+    status: "in_progress" | "completed";
+    completedAtMs: number | null;
+  }
+): Promise<void> {
+  if (!studentId || !sessionId) {
+    throw new Error("Student ID and practice session ID are required.");
+  }
+  const path = `students/${studentId}/interviewPracticeSessions/${sessionId}`;
+  const sanitizedAttempts = sanitizePracticeAttempts(input.attempts ?? []);
+  const answeredCount = sanitizedAttempts.filter((a) => a.answerText.trim().length > 0).length;
+
+  try {
+    await updateDoc(
+      doc(db, "students", studentId, "interviewPracticeSessions", sessionId),
+      {
+        attempts: sanitizedAttempts,
+        answeredCount: Math.min(10, Math.max(0, answeredCount)),
+        evaluatedCount: Math.min(10, Math.max(0, Math.round(Number(input.evaluatedCount) || 0))),
+        averageScore:
+          typeof input.averageScore === "number" && Number.isFinite(input.averageScore)
+            ? Math.min(100, Math.max(0, Math.round(input.averageScore)))
+            : null,
+        status: input.status === "completed" ? "completed" : "in_progress",
+        completedAtMs:
+          typeof input.completedAtMs === "number" && Number.isFinite(input.completedAtMs)
+            ? input.completedAtMs
+            : null,
+        updatedAt: serverTimestamp(),
+      }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteInterviewPracticeSessionRecord(
+  studentId: string,
+  sessionId: string
+): Promise<void> {
+  const path = `students/${studentId}/interviewPracticeSessions/${sessionId}`;
+  try {
+    await deleteDoc(
+      doc(db, "students", studentId, "interviewPracticeSessions", sessionId)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function buildInterviewEvaluationPayload(
+  ownerId: string,
+  studentId: string,
+  input: {
+    sessionId: string;
+    sessionType: "practice" | "mock";
+    questionId: string;
+    questionText: string;
+    category: InterviewCategory;
+    difficulty: InterviewDifficulty;
+    studentAnswer: string;
+    evaluation: InterviewAnswerEvaluationPayload;
+  }
+) {
+  const cleanAnswer = clampString(input.studentAnswer, 5000);
+  if (!cleanAnswer) {
+    throw new Error("Student answer cannot be empty when saving evaluation.");
+  }
+
+  return {
+    ownerId,
+    studentId,
+    sessionId: clampString(input.sessionId, 128) || "practice-session",
+    sessionType: input.sessionType === "mock" ? ("mock" as const) : ("practice" as const),
+    questionId: clampString(input.questionId, 80) || "question-1",
+    questionText: clampString(input.questionText, 1000) || "Interview question",
+    category: sanitizeInterviewCategory(input.category),
+    difficulty: sanitizeInterviewDifficulty(input.difficulty),
+    studentAnswer: cleanAnswer,
+    evaluation: sanitizeEvaluationPayload(input.evaluation),
+  };
+}
+
+export async function listStudentInterviewEvaluations(
+  ownerId: string,
+  studentId: string
+): Promise<StudentInterviewEvaluation[]> {
+  const path = `students/${studentId}/interviewEvaluations`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "interviewEvaluations"),
+      where("ownerId", "==", ownerId),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentInterviewEvaluation, "id">),
+      }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createInterviewEvaluationRecord(
+  ownerId: string,
+  studentId: string,
+  input: Parameters<typeof buildInterviewEvaluationPayload>[2]
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save an answer evaluation.");
+  }
+  const path = `students/${studentId}/interviewEvaluations`;
+  const payload = buildInterviewEvaluationPayload(ownerId, studentId, input);
+  try {
+    const docRef = await addDoc(
+      collection(db, "students", studentId, "interviewEvaluations"),
+      {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteInterviewEvaluationRecord(
+  studentId: string,
+  evaluationId: string
+): Promise<void> {
+  const path = `students/${studentId}/interviewEvaluations/${evaluationId}`;
+  try {
+    await deleteDoc(
+      doc(db, "students", studentId, "interviewEvaluations", evaluationId)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function buildMockInterviewPayload(
+  ownerId: string,
+  studentId: string,
+  input: {
+    title: string;
+    targetRole: string;
+    difficulty: InterviewDifficulty;
+    interviewType: MockInterviewType;
+    questionCount: number;
+    status: "in_progress" | "completed" | "exited";
+    questions: InterviewQuestionItem[];
+    turns: MockInterviewTurn[];
+    currentQuestionIndex: number;
+    generationMode: InterviewGenerationMode;
+    modelUsed: string;
+    report: MockInterviewReport | null;
+    startedAtMs: number;
+    completedAtMs: number | null;
+  }
+) {
+  const sanitizedQuestions = sanitizeInterviewQuestions(input.questions ?? [], 8);
+  if (sanitizedQuestions.length === 0) {
+    throw new Error("A mock interview must include at least one question.");
+  }
+
+  const interviewType: MockInterviewType =
+    input.interviewType === "HR" ||
+    input.interviewType === "Behavioral" ||
+    input.interviewType === "Mixed"
+      ? input.interviewType
+      : "Technical";
+
+  return {
+    ownerId,
+    studentId,
+    title: clampString(input.title, 180) || `${interviewType} Mock Interview`,
+    targetRole: clampString(input.targetRole, 140) || "Software Engineer",
+    difficulty: sanitizeInterviewDifficulty(input.difficulty),
+    interviewType,
+    questionCount: Math.min(8, Math.max(2, Math.round(Number(input.questionCount) || 4))),
+    status:
+      input.status === "completed"
+        ? ("completed" as const)
+        : input.status === "exited"
+          ? ("exited" as const)
+          : ("in_progress" as const),
+    questions: sanitizedQuestions,
+    turns: sanitizeMockTurns(input.turns ?? []),
+    currentQuestionIndex: Math.min(
+      10,
+      Math.max(0, Math.round(Number(input.currentQuestionIndex) || 0))
+    ),
+    generationMode:
+      input.generationMode === "gemini" ? ("gemini" as const) : ("curated_fallback" as const),
+    modelUsed: clampString(input.modelUsed, 80) || "curated-question-bank",
+    report: sanitizeMockReport(input.report ?? null),
+    startedAtMs:
+      typeof input.startedAtMs === "number" && Number.isFinite(input.startedAtMs)
+        ? input.startedAtMs
+        : Date.now(),
+    completedAtMs:
+      typeof input.completedAtMs === "number" && Number.isFinite(input.completedAtMs)
+        ? input.completedAtMs
+        : null,
+  };
+}
+
+export async function listStudentMockInterviews(
+  ownerId: string,
+  studentId: string
+): Promise<StudentMockInterview[]> {
+  const path = `students/${studentId}/mockInterviews`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "mockInterviews"),
+      where("ownerId", "==", ownerId),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentMockInterview, "id">),
+      }))
+      .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createMockInterviewRecord(
+  ownerId: string,
+  studentId: string,
+  input: Parameters<typeof buildMockInterviewPayload>[2]
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save a mock interview.");
+  }
+  const path = `students/${studentId}/mockInterviews`;
+  const payload = buildMockInterviewPayload(ownerId, studentId, input);
+  try {
+    const docRef = await addDoc(
+      collection(db, "students", studentId, "mockInterviews"),
+      {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMockInterviewRecord(
+  studentId: string,
+  mockId: string,
+  input: {
+    turns: MockInterviewTurn[];
+    currentQuestionIndex: number;
+    status: "in_progress" | "completed" | "exited";
+    report: MockInterviewReport | null;
+    completedAtMs: number | null;
+  }
+): Promise<void> {
+  if (!studentId || !mockId) {
+    throw new Error("Student ID and mock interview ID are required.");
+  }
+  const path = `students/${studentId}/mockInterviews/${mockId}`;
+  try {
+    await updateDoc(doc(db, "students", studentId, "mockInterviews", mockId), {
+      turns: sanitizeMockTurns(input.turns ?? []),
+      currentQuestionIndex: Math.min(
+        10,
+        Math.max(0, Math.round(Number(input.currentQuestionIndex) || 0))
+      ),
+      status:
+        input.status === "completed"
+          ? "completed"
+          : input.status === "exited"
+            ? "exited"
+            : "in_progress",
+      report: sanitizeMockReport(input.report ?? null),
+      completedAtMs:
+        typeof input.completedAtMs === "number" && Number.isFinite(input.completedAtMs)
+          ? input.completedAtMs
+          : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMockInterviewRecord(
+  studentId: string,
+  mockId: string
+): Promise<void> {
+  const path = `students/${studentId}/mockInterviews/${mockId}`;
+  try {
+    await deleteDoc(doc(db, "students", studentId, "mockInterviews", mockId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
