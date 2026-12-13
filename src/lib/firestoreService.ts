@@ -16,9 +16,17 @@ import {
 } from "firebase/firestore";
 import { VALIDATION_LIMITS } from "../config/navigation";
 import type {
+  CareerAiExplanationPayload,
+  CareerComponentAvailability,
+  CareerComponentWeights,
+  CareerRecommendationItem,
+  CareerSourceSummary,
   CreateStudentInput,
+  ResumeAnalysisPayload,
   StudentAssessment,
   StudentAssessmentInput,
+  StudentCareerRecommendation,
+  StudentResumeAnalysis,
   UpdateStudentInput,
   UserProfile,
 } from "../types/domain";
@@ -195,6 +203,35 @@ export async function updateStudentRecord(
   }
 }
 
+export async function updateStudentCareerInterests(
+  studentId: string,
+  interests: string[]
+): Promise<void> {
+  if (!studentId) {
+    throw new Error("Student ID is required to update career interests.");
+  }
+  const seen = new Set<string>();
+  const sanitized: string[] = [];
+  for (const item of interests) {
+    const cleaned = clampString(item, 60);
+    if (cleaned && !seen.has(cleaned.toLowerCase())) {
+      seen.add(cleaned.toLowerCase());
+      sanitized.push(cleaned);
+      if (sanitized.length >= 12) break;
+    }
+  }
+
+  const path = `students/${studentId}`;
+  try {
+    await updateDoc(doc(db, "students", studentId), {
+      careerInterests: sanitized,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function archiveStudentRecord(studentId: string): Promise<void> {
   const path = `students/${studentId}`;
   try {
@@ -330,6 +367,263 @@ export async function deleteAssessmentRecord(
   const path = `students/${studentId}/assessments/${assessmentId}`;
   try {
     await deleteDoc(doc(db, "students", studentId, "assessments", assessmentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface CreateResumeAnalysisInput {
+  fileName: string;
+  fileType: "pdf" | "docx";
+  fileSizeBytes: number;
+  extractedCharCount: number;
+  targetRole?: string;
+  analysis: ResumeAnalysisPayload;
+}
+
+export async function listStudentResumeAnalyses(
+  ownerId: string,
+  studentId: string
+): Promise<StudentResumeAnalysis[]> {
+  const path = `students/${studentId}/resumeAnalyses`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "resumeAnalyses"),
+      where("ownerId", "==", ownerId),
+      limit(30)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentResumeAnalysis, "id">),
+      }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createResumeAnalysisRecord(
+  ownerId: string,
+  studentId: string,
+  input: CreateResumeAnalysisInput
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save a resume analysis.");
+  }
+
+  const fileName = clampString(input.fileName, 160) || `resume.${input.fileType}`;
+  const targetRole = clampString(input.targetRole, 160);
+  const overallSummary =
+    clampString(input.analysis.overallSummary, 2000) ||
+    "Resume extracted and analyzed.";
+  const profile = {
+    fullName: clampString(input.analysis.profile.fullName, 160),
+    email: clampString(input.analysis.profile.email, 160),
+    phone: clampString(input.analysis.profile.phone, 60),
+    location: clampString(input.analysis.profile.location, 160),
+    links: (input.analysis.profile.links ?? [])
+      .slice(0, 10)
+      .map((l) => clampString(l, 240))
+      .filter(Boolean),
+  };
+
+  const path = `students/${studentId}/resumeAnalyses`;
+  try {
+    const docRef = await addDoc(collection(db, "students", studentId, "resumeAnalyses"), {
+      ownerId,
+      studentId,
+      fileName,
+      fileType: input.fileType,
+      fileSizeBytes: Math.min(5242880, Math.max(1, Number(input.fileSizeBytes))),
+      extractedCharCount: Math.min(200000, Math.max(1, Number(input.extractedCharCount))),
+      ...(targetRole ? { targetRole } : {}),
+      overallSummary,
+      profile,
+      education: (input.analysis.education ?? []).slice(0, 12),
+      technicalSkills: (input.analysis.technicalSkills ?? []).slice(0, 40),
+      softSkills: (input.analysis.softSkills ?? []).slice(0, 25),
+      flatSkills: (input.analysis.flatSkills ?? [])
+        .slice(0, 65)
+        .map((s) => clampString(s, 80))
+        .filter(Boolean),
+      skillCategories: (input.analysis.skillCategories ?? []).slice(0, 12),
+      projects: (input.analysis.projects ?? []).slice(0, 15),
+      workExperience: (input.analysis.workExperience ?? []).slice(0, 15),
+      certifications: (input.analysis.certifications ?? [])
+        .slice(0, 20)
+        .map((c) => clampString(c, 160))
+        .filter(Boolean),
+      achievements: (input.analysis.achievements ?? [])
+        .slice(0, 20)
+        .map((a) => clampString(a, 240))
+        .filter(Boolean),
+      strengths: (input.analysis.strengths ?? []).slice(0, 12),
+      missingOrUnderrepresentedSkills: (
+        input.analysis.missingOrUnderrepresentedSkills ?? []
+      ).slice(0, 15),
+      recommendations: (input.analysis.recommendations ?? []).slice(0, 15),
+      formattingAndContentIssues: (
+        input.analysis.formattingAndContentIssues ?? []
+      ).slice(0, 15),
+      missingInformation: (input.analysis.missingInformation ?? [])
+        .slice(0, 15)
+        .map((m) => clampString(m, 200))
+        .filter(Boolean),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteResumeAnalysisRecord(
+  studentId: string,
+  analysisId: string
+): Promise<void> {
+  const path = `students/${studentId}/resumeAnalyses/${analysisId}`;
+  try {
+    await deleteDoc(doc(db, "students", studentId, "resumeAnalyses", analysisId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface CreateCareerRecommendationInput {
+  sourceSummary: CareerSourceSummary;
+  studentInterests: string[];
+  activeWeights: CareerComponentWeights;
+  availableComponents: CareerComponentAvailability;
+  methodologyNote: string;
+  topCareerId: string;
+  recommendations: CareerRecommendationItem[];
+  aiExplanation?: CareerAiExplanationPayload;
+}
+
+export async function listStudentCareerRecommendations(
+  ownerId: string,
+  studentId: string
+): Promise<StudentCareerRecommendation[]> {
+  const path = `students/${studentId}/careerRecommendations`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "careerRecommendations"),
+      where("ownerId", "==", ownerId),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<StudentCareerRecommendation, "id">),
+      }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createCareerRecommendationRecord(
+  ownerId: string,
+  studentId: string,
+  input: CreateCareerRecommendationInput
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected to save career recommendations.");
+  }
+
+  const topCareerId = clampString(input.topCareerId, 80) || "unknown";
+  const methodologyNote =
+    clampString(input.methodologyNote, 800) ||
+    "Deterministic weighted Career Compatibility evaluation.";
+
+  const sanitizedInterests = input.studentInterests
+    .slice(0, 12)
+    .map((s) => clampString(s, 60))
+    .filter(Boolean);
+
+  const sanitizedRecs = input.recommendations.slice(0, 12);
+  if (sanitizedRecs.length === 0) {
+    throw new Error("At least one career recommendation item is required.");
+  }
+
+  const sourceSummary: CareerSourceSummary = {
+    hasResume: Boolean(input.sourceSummary.hasResume),
+    resumeAnalysisId: clampString(input.sourceSummary.resumeAnalysisId, 128),
+    resumeFileName: clampString(input.sourceSummary.resumeFileName, 160),
+    technicalSkillCount: Math.min(100, Math.max(0, Number(input.sourceSummary.technicalSkillCount || 0))),
+    softSkillCount: Math.min(100, Math.max(0, Number(input.sourceSummary.softSkillCount || 0))),
+    hasAssessment: Boolean(input.sourceSummary.hasAssessment),
+    assessmentId: clampString(input.sourceSummary.assessmentId, 128),
+    assessmentDate: clampString(input.sourceSummary.assessmentDate, 20),
+    academicApi:
+      typeof input.sourceSummary.academicApi === "number"
+        ? Math.min(100, Math.max(0, input.sourceSummary.academicApi))
+        : null,
+    hasAcademicProfile: Boolean(input.sourceSummary.hasAcademicProfile),
+    academicTrackSummary: clampString(input.sourceSummary.academicTrackSummary, 240),
+    hasInterests: Boolean(input.sourceSummary.hasInterests),
+  };
+
+  const path = `students/${studentId}/careerRecommendations`;
+  try {
+    const docRef = await addDoc(
+      collection(db, "students", studentId, "careerRecommendations"),
+      {
+        ownerId,
+        studentId,
+        sourceSummary,
+        studentInterests: sanitizedInterests,
+        activeWeights: input.activeWeights,
+        availableComponents: input.availableComponents,
+        methodologyNote,
+        topCareerId,
+        recommendations: sanitizedRecs,
+        ...(input.aiExplanation ? { aiExplanation: input.aiExplanation } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function attachCareerAiExplanationRecord(
+  studentId: string,
+  recommendationId: string,
+  aiExplanation: CareerAiExplanationPayload
+): Promise<void> {
+  if (!studentId || !recommendationId) {
+    throw new Error("Student ID and recommendation ID are required.");
+  }
+  const path = `students/${studentId}/careerRecommendations/${recommendationId}`;
+  try {
+    await updateDoc(
+      doc(db, "students", studentId, "careerRecommendations", recommendationId),
+      {
+        aiExplanation,
+        updatedAt: serverTimestamp(),
+      }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCareerRecommendationRecord(
+  studentId: string,
+  recommendationId: string
+): Promise<void> {
+  const path = `students/${studentId}/careerRecommendations/${recommendationId}`;
+  try {
+    await deleteDoc(
+      doc(db, "students", studentId, "careerRecommendations", recommendationId)
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

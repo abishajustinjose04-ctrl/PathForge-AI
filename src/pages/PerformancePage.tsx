@@ -1,5 +1,4 @@
 import {
-  CheckCircle2,
   Eye,
   Info,
   LineChart as LineChartIcon,
@@ -10,7 +9,6 @@ import {
   Sparkles,
   Trash2,
   Users,
-  X,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useMemo, useState, type FormEvent } from "react";
@@ -35,6 +33,7 @@ import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { useAssessments } from "../contexts/AssessmentsContext";
+import { useNotifications } from "../contexts/NotificationContext";
 import { useStudents } from "../contexts/StudentsContext";
 import { generateServerAiResponse } from "../lib/api";
 import {
@@ -68,6 +67,8 @@ export function PerformancePage() {
     retryLoad: retryAssessments,
   } = useAssessments();
 
+  const { notifySuccess, notifyInfo, notifyError } = useNotifications();
+
   // Configurable risk thresholds
   const [thresholds, setThresholds] = useState<RiskThresholds>(DEFAULT_RISK_THRESHOLDS);
   const [showThresholdPanel, setShowThresholdPanel] = useState(false);
@@ -81,8 +82,6 @@ export function PerformancePage() {
   const [editingAssessment, setEditingAssessment] = useState<StudentAssessment | null>(null);
   const [inspectedAssessmentId, setInspectedAssessmentId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
 
   // Optional Gemini explanation state (grounded strictly in real deterministic values)
   const [aiExplanation, setAiExplanation] = useState<string | null>(null);
@@ -152,36 +151,42 @@ export function PerformancePage() {
     input: StudentAssessmentInput,
     assessmentId?: string
   ) => {
-    setActionError(null);
-    setSuccessMessage(null);
     setAiExplanation(null);
 
     if (modalMode === "edit" && assessmentId) {
       await updateAssessment(targetStudentId, assessmentId, input);
-      setSuccessMessage(`Updated assessment record (${input.assessmentDate}).`);
+      notifySuccess(
+        `Updated assessment record (${input.assessmentDate}).`,
+        "Assessment Updated"
+      );
     } else {
       const newId = await addAssessment(targetStudentId, input);
       if (targetStudentId !== selectedStudentId) {
         setSelectedStudentId(targetStudentId);
       }
       setInspectedAssessmentId(newId);
-      setSuccessMessage(`Saved new assessment record (${input.assessmentDate}).`);
+      notifySuccess(
+        `Saved new assessment record (${input.assessmentDate}).`,
+        "Assessment Saved"
+      );
     }
   };
 
   const handleDeleteAssessment = async (assessment: StudentAssessment) => {
-    setActionError(null);
-    setSuccessMessage(null);
     try {
       await deleteAssessment(assessment.studentId, assessment.id);
       if (inspectedAssessmentId === assessment.id) {
         setInspectedAssessmentId(null);
       }
       setConfirmDeleteId(null);
-      setSuccessMessage(`Deleted assessment from ${assessment.assessmentDate}.`);
+      notifySuccess(
+        `Deleted assessment from ${assessment.assessmentDate}.`,
+        "Assessment Deleted"
+      );
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Could not delete assessment record."
+      notifyError(
+        err instanceof Error ? err.message : "Could not delete assessment record.",
+        "Delete Failed"
       );
     }
   };
@@ -192,13 +197,17 @@ export function PerformancePage() {
     const low = Number(lowDraft);
     const mod = Number(modDraft);
     if (!Number.isFinite(low) || !Number.isFinite(mod) || mod <= 0 || low > 100 || mod >= low) {
-      setThresholdError(
-        "Thresholds must satisfy 0 < Moderate Risk Min < Low Risk Min <= 100."
-      );
+      const msg = "Thresholds must satisfy 0 < Moderate Risk Min < Low Risk Min <= 100.";
+      setThresholdError(msg);
+      notifyError(msg, "Invalid Thresholds");
       return;
     }
     setThresholds({ lowRiskMin: low, moderateRiskMin: mod });
     setShowThresholdPanel(false);
+    notifySuccess(
+      `Applied thresholds (Moderate >= ${mod}, Low >= ${low}).`,
+      "Thresholds Updated"
+    );
   };
 
   const handleResetThresholds = () => {
@@ -206,6 +215,7 @@ export function PerformancePage() {
     setLowDraft(String(DEFAULT_RISK_THRESHOLDS.lowRiskMin));
     setModDraft(String(DEFAULT_RISK_THRESHOLDS.moderateRiskMin));
     setThresholdError(null);
+    notifyInfo("Reset risk thresholds to defaults (50 / 75).", "Thresholds Reset");
   };
 
   const handleGenerateAiExplanation = async () => {
@@ -234,10 +244,11 @@ export function PerformancePage() {
           "You are an academic advisor summarizing a transparent rule-based academic risk indicator. Explain ONLY the exact numbers provided in plain, constructive language in 3-4 concise bullet points focused on practical study habits. NEVER invent scores, probabilities, pass/fail predictions, or external facts.",
       });
       setAiExplanation(res.text);
+      notifyInfo("Generated Gemini narrative from recorded scores.", "AI Summary Ready");
     } catch (err) {
-      setAiError(
-        err instanceof Error ? err.message : "Could not generate explanation."
-      );
+      const msg = err instanceof Error ? err.message : "Could not generate explanation.";
+      setAiError(msg);
+      notifyError(msg, "AI Summary Unavailable");
     } finally {
       setAiLoading(false);
     }
@@ -358,28 +369,6 @@ export function PerformancePage() {
           </form>
         </section>
       )}
-
-      {successMessage && (
-        <div
-          role="status"
-          className="border border-emerald-500/25 bg-emerald-500/[0.07] rounded-xl px-5 py-3.5 flex items-center justify-between gap-4"
-        >
-          <div className="flex items-center gap-2.5 text-sm text-[#F4F4F6]">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{successMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSuccessMessage(null)}
-            aria-label="Dismiss notification"
-            className="p-1 rounded text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {actionError && <ErrorState title="Assessment action failed" message={actionError} />}
 
       {loading ? (
         <LoadingState rows={4} label="Loading student performance assessments..." />

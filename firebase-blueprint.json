@@ -96,6 +96,11 @@
           "maxLength": 240,
           "description": "Target career role or admission objective."
         },
+        "careerInterests": {
+          "type": "array",
+          "maxItems": 12,
+          "description": "Selected career and technology domain interests."
+        },
         "status": {
           "type": "string",
           "enum": ["active", "onboarding", "archived"],
@@ -236,6 +241,197 @@
         }
       },
       "required": ["ownerId", "studentId", "module", "title", "status", "createdAt", "updatedAt"]
+    },
+    "StudentResumeAnalysis": {
+      "title": "StudentResumeAnalysis",
+      "description": "Structured resume extraction, skill evidence analysis, and Gemini critique attached to a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "fileType": {
+          "type": "string",
+          "enum": ["pdf", "docx"]
+        },
+        "fileSizeBytes": {
+          "type": "number"
+        },
+        "extractedCharCount": {
+          "type": "number"
+        },
+        "targetRole": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "overallSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "profile": {
+          "type": "object"
+        },
+        "education": {
+          "type": "array"
+        },
+        "technicalSkills": {
+          "type": "array"
+        },
+        "softSkills": {
+          "type": "array"
+        },
+        "flatSkills": {
+          "type": "array"
+        },
+        "skillCategories": {
+          "type": "array"
+        },
+        "projects": {
+          "type": "array"
+        },
+        "workExperience": {
+          "type": "array"
+        },
+        "certifications": {
+          "type": "array"
+        },
+        "achievements": {
+          "type": "array"
+        },
+        "strengths": {
+          "type": "array"
+        },
+        "missingOrUnderrepresentedSkills": {
+          "type": "array"
+        },
+        "recommendations": {
+          "type": "array"
+        },
+        "formattingAndContentIssues": {
+          "type": "array"
+        },
+        "missingInformation": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "fileName",
+        "fileType",
+        "fileSizeBytes",
+        "extractedCharCount",
+        "overallSummary",
+        "profile",
+        "education",
+        "technicalSkills",
+        "softSkills",
+        "flatSkills",
+        "skillCategories",
+        "projects",
+        "workExperience",
+        "certifications",
+        "achievements",
+        "strengths",
+        "missingOrUnderrepresentedSkills",
+        "recommendations",
+        "formattingAndContentIssues",
+        "missingInformation",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentCareerRecommendation": {
+      "title": "StudentCareerRecommendation",
+      "description": "Deterministic career compatibility recommendations, source references, and grounded Gemini explanations scoped to a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceSummary": {
+          "type": "object"
+        },
+        "studentInterests": {
+          "type": "array"
+        },
+        "activeWeights": {
+          "type": "object"
+        },
+        "availableComponents": {
+          "type": "object"
+        },
+        "methodologyNote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "topCareerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "recommendations": {
+          "type": "array"
+        },
+        "aiExplanation": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "sourceSummary",
+        "studentInterests",
+        "activeWeights",
+        "availableComponents",
+        "methodologyNote",
+        "topCareerId",
+        "recommendations",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -250,6 +446,14 @@
     "/students/{studentId}/assessments/{assessmentId}": {
       "schema": { "$ref": "#/entities/StudentAssessment" },
       "description": "Academic performance assessments scoped under a student document."
+    },
+    "/students/{studentId}/resumeAnalyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/StudentResumeAnalysis" },
+      "description": "Saved resume analyses and extracted skills scoped under a student document."
+    },
+    "/students/{studentId}/careerRecommendations/{recommendationId}": {
+      "schema": { "$ref": "#/entities/StudentCareerRecommendation" },
+      "description": "Saved career compatibility recommendation snapshots scoped under a student document."
     },
     "/aiSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/AiSession" },

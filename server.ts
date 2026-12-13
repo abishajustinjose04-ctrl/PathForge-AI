@@ -5,6 +5,15 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
 import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./server/gemini.ts";
+import {
+  analyzeResumeDocument,
+  ResumeProcessingError,
+} from "./server/resumeAnalyzer.ts";
+import {
+  CareerExplainerError,
+  generateCareerExplanation,
+  type CareerExplainRequest,
+} from "./server/careerExplainer.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,7 +23,24 @@ const PORT = Number(process.env.PORT || 3000);
 async function startServer() {
   const app = express();
 
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "8mb" }));
+
+  // Handle oversized JSON payloads gracefully instead of HTML error pages
+  app.use(
+    (
+      err: { type?: string; status?: number },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (err?.type === "entity.too.large" || err?.status === 413) {
+        return res.status(413).json({
+          error: "Uploaded file exceeds the maximum allowed size of 5 MB.",
+        });
+      }
+      return next(err);
+    }
+  );
 
   // Server health and readiness route (never exposes secrets)
   app.get("/api/health", (_req, res) => {
@@ -61,6 +87,53 @@ async function startServer() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to generate AI response.";
       console.error("Server Gemini API error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  // Server-side PDF/DOCX extraction and structured Gemini resume analysis
+  app.post("/api/resume/analyze", async (req, res) => {
+    try {
+      const { fileName, mimeType, fileBase64, targetRole, studentContext } = req.body ?? {};
+      if (typeof fileName !== "string" || !fileName.trim()) {
+        return res.status(400).json({ error: "A valid fileName is required." });
+      }
+      if (typeof fileBase64 !== "string" || !fileBase64.trim()) {
+        return res.status(400).json({ error: "File contents are required." });
+      }
+
+      const result = await analyzeResumeDocument({
+        fileName: fileName.trim(),
+        mimeType: typeof mimeType === "string" ? mimeType : "",
+        fileBase64,
+        targetRole: typeof targetRole === "string" ? targetRole : undefined,
+        studentContext: typeof studentContext === "string" ? studentContext : undefined,
+      });
+
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof ResumeProcessingError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message = error instanceof Error ? error.message : "Failed to analyze resume.";
+      console.error("Resume analyzer server error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  // Server-side grounded Gemini explanation for deterministic career matches
+  app.post("/api/career/explain", async (req, res) => {
+    try {
+      const payload = req.body as CareerExplainRequest;
+      const result = await generateCareerExplanation(payload);
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof CareerExplainerError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message =
+        error instanceof Error ? error.message : "Failed to explain career matches.";
+      console.error("Career explainer server error:", message);
       return res.status(500).json({ error: message });
     }
   });

@@ -2,6 +2,7 @@ import { ChevronRight, Menu, UserPlus } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { NAVIGATION_ITEMS } from "../../config/navigation";
 import { useAuth } from "../../contexts/AuthContext";
+import { useNotifications } from "../../contexts/NotificationContext";
 import { useStudents } from "../../contexts/StudentsContext";
 
 interface TopBarProps {
@@ -11,6 +12,7 @@ interface TopBarProps {
 export function TopBar({ onOpenMobileMenu }: TopBarProps) {
   const { pathname } = useLocation();
   const { user } = useAuth();
+  const { notifyInfo } = useNotifications();
   const { students, selectedStudentId, setSelectedStudentId } = useStudents();
 
   const currentNav =
@@ -55,7 +57,18 @@ export function TopBar({ onOpenMobileMenu }: TopBarProps) {
             <span className="sr-only">Active student profile</span>
             <select
               value={selectedStudentId ?? ""}
-              onChange={(e) => setSelectedStudentId(e.target.value || null)}
+              onChange={(e) => {
+                const nextId = e.target.value || null;
+                setSelectedStudentId(nextId);
+                const chosen = students.find((s) => s.id === nextId);
+                if (chosen) {
+                  notifyInfo(
+                    `Switched active workspace student to ${chosen.fullName}.`,
+                    "Active Student",
+                    "active-student"
+                  );
+                }
+              }}
               className="bg-[#15151C] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs font-medium text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED] max-w-[200px] truncate cursor-pointer"
             >
               {students.map((student) => (

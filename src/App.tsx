@@ -3,8 +3,12 @@ import { AppShell } from "./components/layout/AppShell";
 import { AuthGateView } from "./components/ui/AuthGateView";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { LoadingState } from "./components/ui/LoadingState";
+import { ToastContainer } from "./components/ui/ToastContainer";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { AssessmentsProvider } from "./contexts/AssessmentsContext";
+import { CareerRecommendationsProvider } from "./contexts/CareerRecommendationsContext";
+import { NotificationProvider } from "./contexts/NotificationContext";
+import { ResumeAnalysesProvider } from "./contexts/ResumeAnalysesContext";
 import { StudentsProvider } from "./contexts/StudentsContext";
 import { AdmissionAssistantPage } from "./pages/AdmissionAssistantPage";
 import { CareerRecommendationsPage } from "./pages/CareerRecommendationsPage";
@@ -58,15 +62,22 @@ function AppRoutes() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <StudentsProvider>
-          <AssessmentsProvider>
-            <BrowserRouter>
-              <AppRoutes />
-            </BrowserRouter>
-          </AssessmentsProvider>
-        </StudentsProvider>
-      </AuthProvider>
+      <NotificationProvider>
+        <AuthProvider>
+          <StudentsProvider>
+            <AssessmentsProvider>
+              <ResumeAnalysesProvider>
+                <CareerRecommendationsProvider>
+                  <BrowserRouter>
+                    <AppRoutes />
+                  </BrowserRouter>
+                  <ToastContainer />
+                </CareerRecommendationsProvider>
+              </ResumeAnalysesProvider>
+            </AssessmentsProvider>
+          </StudentsProvider>
+        </AuthProvider>
+      </NotificationProvider>
     </ErrorBoundary>
   );
 }

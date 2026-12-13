@@ -38,6 +38,7 @@ export interface StudentProfile {
   academicLevel: AcademicLevel;
   majorOrTrack?: string;
   targetGoal?: string;
+  careerInterests?: string[];
   status: StudentStatus;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -118,3 +119,219 @@ export interface ServerHealthStatus {
   model: string;
   timestamp: string;
 }
+
+export interface ResumeProfileInfo {
+  fullName: string;
+  email: string;
+  phone: string;
+  location: string;
+  links: string[];
+}
+
+export interface ResumeEducationItem {
+  institution: string;
+  degree: string;
+  field: string;
+  period: string;
+  details: string;
+}
+
+export interface ResumeTechnicalSkill {
+  name: string;
+  category: string;
+  evidence: string;
+}
+
+export interface ResumeSoftSkill {
+  name: string;
+  evidence: string;
+}
+
+export interface ResumeSkillCategorySummary {
+  category: string;
+  count: number;
+  skills: string[];
+}
+
+export interface ResumeProjectItem {
+  name: string;
+  summary: string;
+  technologies: string[];
+  improvedBullet: string;
+  improvementRationale: string;
+}
+
+export interface ResumeWorkItem {
+  role: string;
+  organization: string;
+  period: string;
+  highlights: string[];
+}
+
+export interface ResumeStrengthItem {
+  title: string;
+  detail: string;
+  evidence: string;
+}
+
+export interface ResumeSkillGapItem {
+  skill: string;
+  reason: string;
+}
+
+export interface ResumeRecommendationItem {
+  area: string;
+  suggestion: string;
+  priority: "High" | "Medium" | "Low";
+}
+
+export interface ResumeFormattingIssueItem {
+  issue: string;
+  fix: string;
+}
+
+export interface ResumeAnalysisPayload {
+  overallSummary: string;
+  profile: ResumeProfileInfo;
+  education: ResumeEducationItem[];
+  technicalSkills: ResumeTechnicalSkill[];
+  softSkills: ResumeSoftSkill[];
+  flatSkills: string[];
+  skillCategories: ResumeSkillCategorySummary[];
+  projects: ResumeProjectItem[];
+  workExperience: ResumeWorkItem[];
+  certifications: string[];
+  achievements: string[];
+  strengths: ResumeStrengthItem[];
+  missingOrUnderrepresentedSkills: ResumeSkillGapItem[];
+  recommendations: ResumeRecommendationItem[];
+  formattingAndContentIssues: ResumeFormattingIssueItem[];
+  missingInformation: string[];
+}
+
+export interface ResumeAnalyzeResponse {
+  fileName: string;
+  fileType: "pdf" | "docx";
+  fileSizeBytes: number;
+  extractedCharCount: number;
+  extractedTextPreview: string;
+  model: string;
+  analysis: ResumeAnalysisPayload;
+}
+
+export interface StudentResumeAnalysis extends ResumeAnalysisPayload {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  fileName: string;
+  fileType: "pdf" | "docx";
+  fileSizeBytes: number;
+  extractedCharCount: number;
+  targetRole?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type CareerMatchLevel = "Strong Match" | "Moderate Match" | "Emerging Match";
+
+export interface CareerProfile {
+  id: string;
+  title: string;
+  shortDescription: string;
+  requiredTechnicalSkills: string[];
+  importantOptionalSkills: string[];
+  relevantSoftSkills: string[];
+  relatedInterests: string[];
+  relevantAcademicTracks: string[];
+  beginnerLearningPriorities: string[];
+  typicalResponsibilities: string[];
+  suggestedNextSteps: string[];
+}
+
+export interface CareerComponentWeights {
+  technical: number;
+  academic: number;
+  soft: number;
+  interest: number;
+}
+
+export interface CareerComponentAvailability {
+  technical: boolean;
+  academic: boolean;
+  soft: boolean;
+  interest: boolean;
+}
+
+export interface CareerComponentScores {
+  technical: number | null;
+  academic: number | null;
+  soft: number | null;
+  interest: number | null;
+}
+
+export interface CareerRecommendationItem {
+  careerId: string;
+  title: string;
+  description: string;
+  compatibilityScore: number;
+  matchLevel: CareerMatchLevel;
+  componentScores: CareerComponentScores;
+  matchedRequiredSkills: string[];
+  matchedOptionalSkills: string[];
+  missingSkills: string[];
+  matchedSoftSkills: string[];
+  missingSoftSkills: string[];
+  academicAlignmentSummary: string;
+  softSkillAlignmentSummary: string;
+  interestAlignmentSummary: string;
+  whyRecommended: string;
+  improvementSteps: string[];
+}
+
+export interface CareerTopMatchAiDetail {
+  careerTitle: string;
+  rationale: string;
+  keyStrengths: string[];
+  priorityGaps: string[];
+  realisticNextStep: string;
+}
+
+export interface CareerAiExplanationPayload {
+  executiveSummary: string;
+  topMatchAnalysis: CareerTopMatchAiDetail[];
+  pathComparison: string;
+  cautionNote: string;
+  model: string;
+}
+
+export interface CareerSourceSummary {
+  hasResume: boolean;
+  resumeAnalysisId: string;
+  resumeFileName: string;
+  technicalSkillCount: number;
+  softSkillCount: number;
+  hasAssessment: boolean;
+  assessmentId: string;
+  assessmentDate: string;
+  academicApi: number | null;
+  hasAcademicProfile: boolean;
+  academicTrackSummary: string;
+  hasInterests: boolean;
+}
+
+export interface StudentCareerRecommendation {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  sourceSummary: CareerSourceSummary;
+  studentInterests: string[];
+  activeWeights: CareerComponentWeights;
+  availableComponents: CareerComponentAvailability;
+  methodologyNote: string;
+  topCareerId: string;
+  recommendations: CareerRecommendationItem[];
+  aiExplanation?: CareerAiExplanationPayload;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+

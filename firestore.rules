@@ -58,7 +58,7 @@ service cloud.firestore {
 
     function isValidStudent(data) {
       return data.keys().hasAll(['ownerId', 'fullName', 'academicLevel', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'fullName', 'email', 'academicLevel', 'majorOrTrack', 'targetGoal', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'fullName', 'email', 'academicLevel', 'majorOrTrack', 'targetGoal', 'careerInterests', 'status', 'createdAt', 'updatedAt'])
         && data.ownerId is string
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -69,6 +69,7 @@ service cloud.firestore {
         && data.academicLevel in ['High School', 'Undergraduate', 'Graduate', 'Bootcamp', 'Other']
         && (!('majorOrTrack' in data) || (data.majorOrTrack is string && data.majorOrTrack.size() <= 120))
         && (!('targetGoal' in data) || (data.targetGoal is string && data.targetGoal.size() <= 240))
+        && (!('careerInterests' in data) || (data.careerInterests is list && data.careerInterests.size() <= 12 && (data.careerInterests.size() == 0 || data.careerInterests[0] is string)))
         && data.status in ['active', 'onboarding', 'archived']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -162,6 +163,219 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidResumeProfile(profile) {
+      return profile is map
+        && profile.keys().hasAll(['fullName', 'email', 'phone', 'location', 'links'])
+        && profile.keys().hasOnly(['fullName', 'email', 'phone', 'location', 'links'])
+        && profile.fullName is string && profile.fullName.size() <= 160
+        && profile.email is string && profile.email.size() <= 160
+        && profile.phone is string && profile.phone.size() <= 60
+        && profile.location is string && profile.location.size() <= 160
+        && profile.links is list && profile.links.size() <= 10
+        && (profile.links.size() == 0 || profile.links[0] is string);
+    }
+
+    function isValidResumeAnalysis(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'fileName',
+          'fileType',
+          'fileSizeBytes',
+          'extractedCharCount',
+          'overallSummary',
+          'profile',
+          'education',
+          'technicalSkills',
+          'softSkills',
+          'flatSkills',
+          'skillCategories',
+          'projects',
+          'workExperience',
+          'certifications',
+          'achievements',
+          'strengths',
+          'missingOrUnderrepresentedSkills',
+          'recommendations',
+          'formattingAndContentIssues',
+          'missingInformation',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'fileName',
+          'fileType',
+          'fileSizeBytes',
+          'extractedCharCount',
+          'targetRole',
+          'overallSummary',
+          'profile',
+          'education',
+          'technicalSkills',
+          'softSkills',
+          'flatSkills',
+          'skillCategories',
+          'projects',
+          'workExperience',
+          'certifications',
+          'achievements',
+          'strengths',
+          'missingOrUnderrepresentedSkills',
+          'recommendations',
+          'formattingAndContentIssues',
+          'missingInformation',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.fileType in ['pdf', 'docx']
+        && data.fileSizeBytes is number && data.fileSizeBytes > 0 && data.fileSizeBytes <= 5242880
+        && data.extractedCharCount is number && data.extractedCharCount > 0 && data.extractedCharCount <= 200000
+        && (!('targetRole' in data) || (data.targetRole is string && data.targetRole.size() <= 160))
+        && data.overallSummary is string && data.overallSummary.size() >= 1 && data.overallSummary.size() <= 2000
+        && isValidResumeProfile(data.profile)
+        && data.education is list && data.education.size() <= 12 && (data.education.size() == 0 || data.education[0] is map)
+        && data.technicalSkills is list && data.technicalSkills.size() <= 40 && (data.technicalSkills.size() == 0 || data.technicalSkills[0] is map)
+        && data.softSkills is list && data.softSkills.size() <= 25 && (data.softSkills.size() == 0 || data.softSkills[0] is map)
+        && data.flatSkills is list && data.flatSkills.size() <= 65 && (data.flatSkills.size() == 0 || data.flatSkills[0] is string)
+        && data.skillCategories is list && data.skillCategories.size() <= 12 && (data.skillCategories.size() == 0 || data.skillCategories[0] is map)
+        && data.projects is list && data.projects.size() <= 15 && (data.projects.size() == 0 || data.projects[0] is map)
+        && data.workExperience is list && data.workExperience.size() <= 15 && (data.workExperience.size() == 0 || data.workExperience[0] is map)
+        && data.certifications is list && data.certifications.size() <= 20 && (data.certifications.size() == 0 || data.certifications[0] is string)
+        && data.achievements is list && data.achievements.size() <= 20 && (data.achievements.size() == 0 || data.achievements[0] is string)
+        && data.strengths is list && data.strengths.size() <= 12 && (data.strengths.size() == 0 || data.strengths[0] is map)
+        && data.missingOrUnderrepresentedSkills is list && data.missingOrUnderrepresentedSkills.size() <= 15 && (data.missingOrUnderrepresentedSkills.size() == 0 || data.missingOrUnderrepresentedSkills[0] is map)
+        && data.recommendations is list && data.recommendations.size() <= 15 && (data.recommendations.size() == 0 || data.recommendations[0] is map)
+        && data.formattingAndContentIssues is list && data.formattingAndContentIssues.size() <= 15 && (data.formattingAndContentIssues.size() == 0 || data.formattingAndContentIssues[0] is map)
+        && data.missingInformation is list && data.missingInformation.size() <= 15 && (data.missingInformation.size() == 0 || data.missingInformation[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCareerWeights(weights) {
+      return weights is map
+        && weights.keys().hasAll(['technical', 'academic', 'soft', 'interest'])
+        && weights.keys().hasOnly(['technical', 'academic', 'soft', 'interest'])
+        && weights.technical is number && weights.technical >= 0 && weights.technical <= 100
+        && weights.academic is number && weights.academic >= 0 && weights.academic <= 100
+        && weights.soft is number && weights.soft >= 0 && weights.soft <= 100
+        && weights.interest is number && weights.interest >= 0 && weights.interest <= 100;
+    }
+
+    function isValidCareerAvailability(avail) {
+      return avail is map
+        && avail.keys().hasAll(['technical', 'academic', 'soft', 'interest'])
+        && avail.keys().hasOnly(['technical', 'academic', 'soft', 'interest'])
+        && avail.technical is bool
+        && avail.academic is bool
+        && avail.soft is bool
+        && avail.interest is bool;
+    }
+
+    function isValidCareerSourceSummary(src) {
+      return src is map
+        && src.keys().hasAll([
+          'hasResume',
+          'resumeAnalysisId',
+          'resumeFileName',
+          'technicalSkillCount',
+          'softSkillCount',
+          'hasAssessment',
+          'assessmentId',
+          'assessmentDate',
+          'academicApi',
+          'hasAcademicProfile',
+          'academicTrackSummary',
+          'hasInterests'
+        ])
+        && src.keys().hasOnly([
+          'hasResume',
+          'resumeAnalysisId',
+          'resumeFileName',
+          'technicalSkillCount',
+          'softSkillCount',
+          'hasAssessment',
+          'assessmentId',
+          'assessmentDate',
+          'academicApi',
+          'hasAcademicProfile',
+          'academicTrackSummary',
+          'hasInterests'
+        ])
+        && src.hasResume is bool
+        && src.resumeAnalysisId is string && src.resumeAnalysisId.size() <= 128
+        && src.resumeFileName is string && src.resumeFileName.size() <= 160
+        && src.technicalSkillCount is number && src.technicalSkillCount >= 0 && src.technicalSkillCount <= 100
+        && src.softSkillCount is number && src.softSkillCount >= 0 && src.softSkillCount <= 100
+        && src.hasAssessment is bool
+        && src.assessmentId is string && src.assessmentId.size() <= 128
+        && src.assessmentDate is string && src.assessmentDate.size() <= 20
+        && (src.academicApi == null || (src.academicApi is number && src.academicApi >= 0 && src.academicApi <= 100))
+        && src.hasAcademicProfile is bool
+        && src.academicTrackSummary is string && src.academicTrackSummary.size() <= 240
+        && src.hasInterests is bool;
+    }
+
+    function isValidCareerAiExplanation(exp) {
+      return exp is map
+        && exp.keys().hasAll(['executiveSummary', 'topMatchAnalysis', 'pathComparison', 'cautionNote', 'model'])
+        && exp.keys().hasOnly(['executiveSummary', 'topMatchAnalysis', 'pathComparison', 'cautionNote', 'model'])
+        && exp.executiveSummary is string && exp.executiveSummary.size() <= 2500
+        && exp.topMatchAnalysis is list && exp.topMatchAnalysis.size() <= 5
+        && (exp.topMatchAnalysis.size() == 0 || exp.topMatchAnalysis[0] is map)
+        && exp.pathComparison is string && exp.pathComparison.size() <= 2500
+        && exp.cautionNote is string && exp.cautionNote.size() <= 1000
+        && exp.model is string && exp.model.size() <= 80;
+    }
+
+    function isValidCareerRecommendation(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'sourceSummary',
+          'studentInterests',
+          'activeWeights',
+          'availableComponents',
+          'methodologyNote',
+          'topCareerId',
+          'recommendations',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'sourceSummary',
+          'studentInterests',
+          'activeWeights',
+          'availableComponents',
+          'methodologyNote',
+          'topCareerId',
+          'recommendations',
+          'aiExplanation',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && isValidCareerSourceSummary(data.sourceSummary)
+        && data.studentInterests is list && data.studentInterests.size() <= 12
+        && (data.studentInterests.size() == 0 || data.studentInterests[0] is string)
+        && isValidCareerWeights(data.activeWeights)
+        && isValidCareerAvailability(data.availableComponents)
+        && data.methodologyNote is string && data.methodologyNote.size() >= 1 && data.methodologyNote.size() <= 800
+        && data.topCareerId is string && data.topCareerId.size() >= 1 && data.topCareerId.size() <= 80
+        && data.recommendations is list && data.recommendations.size() >= 1 && data.recommendations.size() <= 12
+        && data.recommendations[0] is map
+        && (!('aiExplanation' in data) || isValidCareerAiExplanation(data.aiExplanation))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Relational Master Gate Helpers ---
     function ownsStudent(studentId) {
       return exists(/databases/$(database)/documents/students/$(studentId))
@@ -232,6 +446,11 @@ service cloud.firestore {
           (existing().status == 'archived'
             && incoming().status in ['active', 'onboarding']
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Action 4: Update career interests preference without altering other profile fields
+          (existing().status != 'archived'
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['careerInterests', 'updatedAt']))
         );
 
       allow delete: if isVerifiedUser()
@@ -286,6 +505,76 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(studentId)
           && isValidId(assessmentId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Resume Analyses Subcollection (Master Gate checks parent student ownership)
+      match /resumeAnalyses/{analysisId} {
+        allow get: if isValidId(studentId)
+          && isValidId(analysisId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(analysisId)
+          && isValidResumeAnalysis(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(analysisId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Career Recommendations Subcollection (Master Gate checks parent student ownership)
+      match /careerRecommendations/{recommendationId} {
+        allow get: if isValidId(studentId)
+          && isValidId(recommendationId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(recommendationId)
+          && isValidCareerRecommendation(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(recommendationId)
+          && existing().ownerId == request.auth.uid
+          && isValidCareerRecommendation(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['aiExplanation', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(recommendationId)
           && existing().ownerId == request.auth.uid
           && ownsStudent(studentId);
       }

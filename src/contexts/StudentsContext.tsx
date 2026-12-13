@@ -14,6 +14,7 @@ import {
   createStudentRecord,
   deleteStudentRecord,
   restoreStudentRecord,
+  updateStudentCareerInterests,
   updateStudentRecord,
 } from "../lib/firestoreService";
 import type {
@@ -33,6 +34,7 @@ interface StudentsContextValue {
   setSelectedStudentId: (id: string | null) => void;
   addStudent: (input: CreateStudentInput) => Promise<string>;
   updateStudent: (studentId: string, input: UpdateStudentInput) => Promise<void>;
+  updateCareerInterests: (studentId: string, interests: string[]) => Promise<void>;
   archiveStudent: (studentId: string) => Promise<void>;
   restoreStudent: (studentId: string) => Promise<void>;
   deleteStudent: (studentId: string) => Promise<void>;
@@ -122,6 +124,16 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
     [uid]
   );
 
+  const updateCareerInterests = useCallback(
+    async (studentId: string, interests: string[]) => {
+      if (!uid) {
+        throw new Error("Authentication required to update career interests.");
+      }
+      await updateStudentCareerInterests(studentId, interests);
+    },
+    [uid]
+  );
+
   const archiveStudent = useCallback(async (studentId: string) => {
     await archiveStudentRecord(studentId);
   }, []);
@@ -153,6 +165,7 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
       setSelectedStudentId,
       addStudent,
       updateStudent,
+      updateCareerInterests,
       archiveStudent,
       restoreStudent,
       deleteStudent,
@@ -167,6 +180,7 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
       error,
       addStudent,
       updateStudent,
+      updateCareerInterests,
       archiveStudent,
       restoreStudent,
       deleteStudent,

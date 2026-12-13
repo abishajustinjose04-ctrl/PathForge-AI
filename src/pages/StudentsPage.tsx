@@ -1,7 +1,6 @@
 import {
   Archive,
   Check,
-  CheckCircle2,
   Pencil,
   Plus,
   RotateCcw,
@@ -17,6 +16,7 @@ import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { VALIDATION_LIMITS } from "../config/navigation";
+import { useNotifications } from "../contexts/NotificationContext";
 import { useStudents } from "../contexts/StudentsContext";
 import type { AcademicLevel, StudentProfile, StudentStatus } from "../types/domain";
 
@@ -46,6 +46,7 @@ export function StudentsPage() {
     retryLoad,
   } = useStudents();
 
+  const { notifySuccess, notifyInfo, notifyError } = useNotifications();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [modalOpen, setModalOpen] = useState(false);
@@ -61,8 +62,6 @@ export function StudentsPage() {
   const [formStatus, setFormStatus] = useState<"active" | "onboarding">("active");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const filteredStudents = useMemo(() => {
@@ -102,7 +101,6 @@ export function StudentsPage() {
     setTargetGoal(student.targetGoal ?? "");
     setFormStatus(student.status === "onboarding" ? "onboarding" : "active");
     setFormError(null);
-    setActionError(null);
     setModalOpen(true);
   };
 
@@ -116,7 +114,6 @@ export function StudentsPage() {
   const handleSubmitStudent = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    setSuccessMessage(null);
 
     const trimmedName = fullName.trim();
     if (!trimmedName) {
@@ -144,7 +141,7 @@ export function StudentsPage() {
           targetGoal: targetGoal.trim() || undefined,
           status: formStatus,
         });
-        setSuccessMessage(`Updated profile for ${trimmedName}.`);
+        notifySuccess(`Updated profile for ${trimmedName}.`, "Student Updated");
       } else {
         await addStudent({
           fullName: trimmedName,
@@ -154,50 +151,54 @@ export function StudentsPage() {
           targetGoal: targetGoal.trim() || undefined,
           status: formStatus,
         });
-        setSuccessMessage(`Added ${trimmedName} to your student roster.`);
+        notifySuccess(`Added ${trimmedName} to your student roster.`, "Student Added");
       }
       setModalOpen(false);
       setEditingStudent(null);
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to save student record."
-      );
+      const message =
+        err instanceof Error ? err.message : "Failed to save student record.";
+      setFormError(message);
+      notifyError(message, "Save Failed");
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleArchive = async (student: StudentProfile) => {
-    setActionError(null);
-    setSuccessMessage(null);
     try {
       await archiveStudent(student.id);
-      setSuccessMessage(`Archived ${student.fullName}.`);
+      notifySuccess(`Archived ${student.fullName}.`, "Student Archived");
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not archive student.");
+      notifyError(
+        err instanceof Error ? err.message : "Could not archive student.",
+        "Archive Failed"
+      );
     }
   };
 
   const handleRestore = async (student: StudentProfile) => {
-    setActionError(null);
-    setSuccessMessage(null);
     try {
       await restoreStudent(student.id);
-      setSuccessMessage(`Restored ${student.fullName} to active status.`);
+      notifySuccess(`Restored ${student.fullName} to active status.`, "Student Restored");
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not restore student.");
+      notifyError(
+        err instanceof Error ? err.message : "Could not restore student.",
+        "Restore Failed"
+      );
     }
   };
 
   const handleDelete = async (student: StudentProfile) => {
-    setActionError(null);
-    setSuccessMessage(null);
     try {
       await deleteStudent(student.id);
       setConfirmDeleteId(null);
-      setSuccessMessage(`Deleted ${student.fullName}.`);
+      notifySuccess(`Deleted ${student.fullName}.`, "Student Deleted");
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not delete student.");
+      notifyError(
+        err instanceof Error ? err.message : "Could not delete student.",
+        "Delete Failed"
+      );
     }
   };
 
@@ -254,28 +255,6 @@ export function StudentsPage() {
           ))}
         </div>
       </div>
-
-      {successMessage && (
-        <div
-          role="status"
-          className="border border-emerald-500/25 bg-emerald-500/[0.07] rounded-xl px-5 py-3.5 flex items-center justify-between gap-4"
-        >
-          <div className="flex items-center gap-2.5 text-sm text-[#F4F4F6]">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{successMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSuccessMessage(null)}
-            aria-label="Dismiss notification"
-            className="p-1 rounded text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {actionError && <ErrorState title="Action failed" message={actionError} />}
 
       {loading ? (
         <LoadingState rows={4} label="Loading student roster..." />
@@ -356,7 +335,14 @@ export function StudentsPage() {
                         <div className="inline-flex items-center justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => setSelectedStudentId(student.id)}
+                            onClick={() => {
+                              setSelectedStudentId(student.id);
+                              notifyInfo(
+                                `Active student set to ${student.fullName}.`,
+                                "Student Selected",
+                                "active-student"
+                              );
+                            }}
                             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                               isSelected
                                 ? "bg-[#7C3AED]/25 text-[#F4F4F6] border border-[#7C3AED]/40"
