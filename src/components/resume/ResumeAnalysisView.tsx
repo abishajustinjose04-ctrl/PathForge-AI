@@ -33,6 +33,7 @@ import {
 } from "recharts";
 import { useNotifications } from "../../contexts/NotificationContext";
 import type { ResumeAnalysisPayload } from "../../types/domain";
+import { CustomSelect } from "../ui/CustomSelect";
 
 interface ResumeAnalysisViewProps {
   fileName: string;
@@ -392,18 +393,22 @@ export function ResumeAnalysisView({
             </div>
 
             {technicalCategories.length > 2 && (
-              <select
-                aria-label="Filter technical skills by category"
+              <CustomSelect
+                id="resume-skill-category-filter"
+                ariaLabel="Filter technical skills by category"
                 value={selectedSkillCategory}
-                onChange={(e) => setSelectedSkillCategory(e.target.value)}
-                className="bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-              >
-                {technicalCategories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat === "All" ? "All Categories" : cat}
-                  </option>
-                ))}
-              </select>
+                size="sm"
+                align="right"
+                searchable={technicalCategories.length >= 6}
+                searchPlaceholder="Filter categories..."
+                className="w-full sm:w-[210px]"
+                panelClassName="sm:w-[240px]"
+                options={technicalCategories.map((cat) => ({
+                  value: cat,
+                  label: cat === "All" ? "All Categories" : cat,
+                }))}
+                onChange={(nextCategory) => setSelectedSkillCategory(nextCategory)}
+              />
             )}
           </div>
 

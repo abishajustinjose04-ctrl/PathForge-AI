@@ -155,7 +155,7 @@ export function CareerDetailModal({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-[#0E0E12] border border-white/[0.08] rounded-xl p-4 space-y-3">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <h3 className="text-sm font-semibold text-[#F4F4F6]">Matched Skills</h3>
             </div>
             <div className="space-y-2 text-xs">
@@ -188,7 +188,7 @@ export function CareerDetailModal({
 
           <div className="bg-[#0E0E12] border border-white/[0.08] rounded-xl p-4 space-y-3">
             <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#D4AF37]" />
+              <Layers className="w-4 h-4 text-[#D4AF37] shrink-0" />
               <h3 className="text-sm font-semibold text-[#F4F4F6]">
                 Missing or Underrepresented Skills
               </h3>

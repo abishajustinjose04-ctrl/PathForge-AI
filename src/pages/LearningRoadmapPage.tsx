@@ -7,7 +7,9 @@ import {
   ExternalLink,
   FileSearch,
   LineChart as LineChartIcon,
+  Loader2,
   Play,
+  RefreshCw,
   RotateCcw,
   Save,
   Sparkles,
@@ -15,7 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Bar,
@@ -28,11 +30,13 @@ import {
   YAxis,
 } from "recharts";
 import { MilestoneAccordionRow } from "../components/roadmap/MilestoneAccordionRow";
+import { CustomSelect, type CustomSelectOption } from "../components/ui/CustomSelect";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { useAssessments } from "../contexts/AssessmentsContext";
+import { useAuth } from "../contexts/AuthContext";
 import { useCareerRecommendations } from "../contexts/CareerRecommendationsContext";
 import { useLearningRoadmaps } from "../contexts/LearningRoadmapsContext";
 import { useNotifications } from "../contexts/NotificationContext";
@@ -42,12 +46,19 @@ import { CAREER_PROFILES } from "../data/careerProfiles";
 import { VERIFIED_LEARNING_RESOURCES } from "../data/learningResources";
 import { generateLearningRoadmap } from "../lib/api";
 import { evaluateCareerCompatibility } from "../lib/careerMatcher";
+import {
+  verifyParentStudentOwnership,
+  type CreateLearningRoadmapInput,
+  type ParentOwnershipDiagnostic,
+} from "../lib/firestoreService";
 import { evaluateAcademicPerformance } from "../lib/performanceCalculator";
 import {
   buildDeterministicRoadmap,
+  computeMilestonePrerequisiteInfo,
   computeRoadmapProgress,
   computeSkillGapsForCareer,
   DEFAULT_LEARNING_PREFERENCES,
+  getNextActionableMilestone,
 } from "../lib/roadmapGenerator";
 import type {
   LearningFormatPreference,
@@ -58,6 +69,74 @@ import type {
 } from "../types/domain";
 
 type MilestoneFilter = "all" | "remaining" | "in_progress" | "completed";
+type RoadmapWorkflowStatus =
+  | "idle"
+  | "generating"
+  | "generated_saving"
+  | "saved"
+  | "save_failed";
+
+interface UnsavedRoadmapDraft {
+  studentId: string;
+  input: CreateLearningRoadmapInput;
+  fallbackReason?: string;
+}
+
+interface ParsedSaveError {
+  message: string;
+  operationType?: string;
+  path?: string | null;
+  authUid?: string;
+}
+
+const FEATURED_CAREER_ORDER = [
+  "machine-learning-engineer",
+  "full-stack-developer",
+  "ai-application-developer",
+  "data-analyst",
+  "frontend-developer",
+] as const;
+
+const LEARNING_LEVEL_OPTIONS: CustomSelectOption[] = [
+  {
+    value: "Beginner",
+    label: "Beginner",
+    description: "Foundational concepts, guided drills, and core syntax mastery",
+  },
+  {
+    value: "Intermediate",
+    label: "Intermediate",
+    description: "Applied feature builds, testing workflows, and architecture",
+  },
+  {
+    value: "Advanced",
+    label: "Advanced",
+    description: "Production hardening, system trade-offs, and capstone depth",
+  },
+];
+
+const LEARNING_FORMAT_OPTIONS: CustomSelectOption[] = [
+  {
+    value: "mixed",
+    label: "Mixed (Docs + Projects)",
+    description: "Balanced official documentation and hands-on coding tasks",
+  },
+  {
+    value: "documentation",
+    label: "Official Documentation",
+    description: "Primary reference guides, API specs, and technical reading",
+  },
+  {
+    value: "video",
+    label: "Guided Courses / Interactive",
+    description: "Structured walkthroughs and interactive learning modules",
+  },
+  {
+    value: "hands_on",
+    label: "Hands-On Projects First",
+    description: "Incremental coding exercises and prototype-driven practice",
+  },
+];
 
 function formatTimestamp(ms: number | undefined): string {
   if (!ms) return "Just saved";
@@ -70,7 +149,31 @@ function formatTimestamp(ms: number | undefined): string {
   });
 }
 
+function parseFirestoreSaveError(err: unknown): ParsedSaveError {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      operationType?: string;
+      path?: string | null;
+      authInfo?: { userId?: string };
+    };
+    if (parsed && typeof parsed.error === "string") {
+      return {
+        message: parsed.error,
+        operationType: parsed.operationType,
+        path: parsed.path,
+        authUid: parsed.authInfo?.userId,
+      };
+    }
+  } catch {
+    // Non-JSON error message
+  }
+  return { message: raw || "Failed to save roadmap to Cloud Firestore." };
+}
+
 export function LearningRoadmapPage() {
+  const { user } = useAuth();
   const {
     students,
     selectedStudentId,
@@ -125,15 +228,33 @@ export function LearningRoadmapPage() {
   // Active roadmap selection & interactive UI state
   const [activeRoadmapId, setActiveRoadmapId] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [savingRoadmap, setSavingRoadmap] = useState(false);
+  const [workflowStatus, setWorkflowStatus] = useState<RoadmapWorkflowStatus>("idle");
+  const [saveErrorDetail, setSaveErrorDetail] = useState<ParsedSaveError | null>(null);
+  const [ownershipDiag, setOwnershipDiag] = useState<ParentOwnershipDiagnostic | null>(null);
+  const [unsavedDraft, setUnsavedDraft] = useState<UnsavedRoadmapDraft | null>(null);
+  const [previewUnsaved, setPreviewUnsaved] = useState(false);
   const [updatingProgress, setUpdatingProgress] = useState(false);
   const [expandedMilestoneIds, setExpandedMilestoneIds] = useState<Record<string, boolean>>(
     {}
   );
   const [milestoneFilter, setMilestoneFilter] = useState<MilestoneFilter>("all");
+  const [stageFilter, setStageFilter] = useState<string>("all");
   const [weeklyHoursEdit, setWeeklyHoursEdit] = useState<number>(10);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showCatalogueDrawer, setShowCatalogueDrawer] = useState(false);
+
+  // Concurrency and student-switching safety refs
+  const activeStudentIdRef = useRef<string | null>(selectedStudentId);
+  const generationTokenRef = useRef<number>(0);
+  const saveInFlightRef = useRef<boolean>(false);
+  const latestActiveRoadmapRef = useRef<StudentLearningRoadmap | null>(null);
+  const updateQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    activeStudentIdRef.current = selectedStudentId;
+  }, [selectedStudentId]);
 
   const studentResumes = useMemo(
     () => getAnalysesForStudent(selectedStudentId),
@@ -210,9 +331,16 @@ export function LearningRoadmapPage() {
       setSelectedCareerId(topRecommendedCareerId);
     }
 
+    generationTokenRef.current += 1;
     setConfirmResetOpen(false);
     setConfirmDeleteId(null);
     setExpandedMilestoneIds({});
+    setMilestoneFilter("all");
+    setStageFilter("all");
+    setPreviewUnsaved(false);
+    setSaveErrorDetail(null);
+    setOwnershipDiag(null);
+    setWorkflowStatus("idle");
   }, [selectedStudent?.id, selectedStudent?.learningPreferences, topRecommendedCareerId]);
 
   // Keep activeRoadmapId bound to a roadmap belonging to the currently selected student
@@ -233,15 +361,76 @@ export function LearningRoadmapPage() {
   }, [activeRoadmapId, savedRoadmaps]);
 
   useEffect(() => {
-    if (activeRoadmap) {
-      setWeeklyHoursEdit(activeRoadmap.preferences.weeklyHours);
+    latestActiveRoadmapRef.current = activeRoadmap;
+  }, [activeRoadmap]);
+
+  const unsavedDraftForStudent = useMemo(() => {
+    if (!unsavedDraft || !selectedStudentId || unsavedDraft.studentId !== selectedStudentId) {
+      return null;
     }
-  }, [activeRoadmap?.id, activeRoadmap?.preferences.weeklyHours]);
+    return unsavedDraft;
+  }, [unsavedDraft, selectedStudentId]);
+
+  const isUnsavedPreview = Boolean(
+    unsavedDraftForStudent && (previewUnsaved || !activeRoadmap)
+  );
+
+  const displayedRoadmap: Omit<StudentLearningRoadmap, "id" | "createdAt" | "updatedAt"> | null =
+    useMemo(() => {
+      if (isUnsavedPreview && unsavedDraftForStudent) {
+        return {
+          ownerId: user?.uid ?? "",
+          studentId: unsavedDraftForStudent.studentId,
+          ...unsavedDraftForStudent.input,
+        };
+      }
+      return activeRoadmap;
+    }, [isUnsavedPreview, unsavedDraftForStudent, activeRoadmap, user?.uid]);
+
+  useEffect(() => {
+    if (displayedRoadmap) {
+      setWeeklyHoursEdit(displayedRoadmap.preferences.weeklyHours);
+    }
+  }, [activeRoadmap?.id, isUnsavedPreview, displayedRoadmap?.preferences.weeklyHours]);
 
   const selectedCareer = useMemo(
     () => CAREER_PROFILES.find((c) => c.id === selectedCareerId) ?? CAREER_PROFILES[0],
     [selectedCareerId]
   );
+
+  const studentSelectOptions: CustomSelectOption[] = useMemo(
+    () =>
+      students.map((s) => ({
+        value: s.id,
+        label: s.fullName,
+        description: `${s.academicLevel}${s.majorOrTrack ? ` · ${s.majorOrTrack}` : ""}`,
+        badge: s.status === "archived" ? "Archived" : undefined,
+        keywords: [s.academicLevel, s.majorOrTrack ?? "", s.targetGoal ?? ""],
+      })),
+    [students]
+  );
+
+  const careerSelectOptions: CustomSelectOption[] = useMemo(() => {
+    const featuredRank = new Map<string, number>(
+      FEATURED_CAREER_ORDER.map((id, idx) => [id, idx])
+    );
+    const ordered = [...CAREER_PROFILES].sort((a, b) => {
+      const rankA = featuredRank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const rankB = featuredRank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return rankA - rankB;
+    });
+    return ordered.map((career) => ({
+      value: career.id,
+      label: career.title,
+      description: career.shortDescription,
+      badge: career.id === topRecommendedCareerId ? "Top Recommended" : undefined,
+      keywords: [
+        ...career.requiredTechnicalSkills,
+        ...career.importantOptionalSkills,
+        ...career.relatedInterests,
+      ],
+    }));
+  }, [topRecommendedCareerId]);
 
   const selectedCareerCompatScore = useMemo(() => {
     const snapRec = latestCareerSnapshot?.recommendations.find(
@@ -275,28 +464,53 @@ export function LearningRoadmapPage() {
   ]);
 
   const activeProgress = useMemo(() => {
-    if (!activeRoadmap) return null;
+    if (!displayedRoadmap) return null;
     return computeRoadmapProgress(
-      activeRoadmap.milestones,
-      activeRoadmap.preferences.weeklyHours
+      displayedRoadmap.milestones,
+      displayedRoadmap.preferences.weeklyHours
     );
-  }, [activeRoadmap]);
+  }, [displayedRoadmap]);
 
-  // Find the next milestone to resume for the "Continue Learning" action
-  const nextActionableMilestone = useMemo(() => {
-    if (!activeRoadmap) return null;
-    return (
-      activeRoadmap.milestones.find((m) => m.status === "in_progress") ??
-      activeRoadmap.milestones.find((m) => m.status === "not_started") ??
-      null
+  const prerequisiteInfo = useMemo(() => {
+    if (!displayedRoadmap) return {};
+    return computeMilestonePrerequisiteInfo(
+      displayedRoadmap.stages,
+      displayedRoadmap.milestones
     );
-  }, [activeRoadmap]);
+  }, [displayedRoadmap]);
+
+  // Find the next unlocked milestone to resume for the "Continue Learning" action
+  const nextActionableMilestone = useMemo(() => {
+    if (!displayedRoadmap) return null;
+    return getNextActionableMilestone(
+      displayedRoadmap.stages,
+      displayedRoadmap.milestones
+    );
+  }, [displayedRoadmap]);
+
+  const stageFilterOptions: CustomSelectOption[] = useMemo(() => {
+    if (!displayedRoadmap) {
+      return [{ value: "all", label: "All Stages" }];
+    }
+    return [
+      {
+        value: "all",
+        label: `All Stages (${displayedRoadmap.stages.length})`,
+        description: "Show milestones across every learning stage",
+      },
+      ...displayedRoadmap.stages.map((stage) => ({
+        value: stage.id,
+        label: `Stage 0${stage.stageNumber}: ${stage.title}`,
+        description: `${stage.estimatedWeeks}w est. · ${stage.skillsCovered.slice(0, 3).join(", ")}`,
+      })),
+    ];
+  }, [displayedRoadmap]);
 
   // Recharts stage progress analytics derived strictly from real milestone statuses
   const stageChartData = useMemo(() => {
-    if (!activeRoadmap) return [];
-    return activeRoadmap.stages.map((stage) => {
-      const stageMilestones = activeRoadmap.milestones.filter(
+    if (!displayedRoadmap) return [];
+    return displayedRoadmap.stages.map((stage) => {
+      const stageMilestones = displayedRoadmap.milestones.filter(
         (m) => m.stageId === stage.id
       );
       const total = stageMilestones.length;
@@ -314,7 +528,7 @@ export function LearningRoadmapPage() {
         fill: pct === 100 ? "#10B981" : inProgress > 0 ? "#D4AF37" : "#7C3AED",
       };
     });
-  }, [activeRoadmap]);
+  }, [displayedRoadmap]);
 
   const handleSavePreferences = async () => {
     if (!selectedStudent) return;
@@ -346,8 +560,71 @@ export function LearningRoadmapPage() {
     }
   };
 
+  const persistGeneratedDraft = async (
+    draft: UnsavedRoadmapDraft,
+    studentDisplayName: string
+  ) => {
+    if (saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
+    setSavingRoadmap(true);
+    setWorkflowStatus("generated_saving");
+    setSaveErrorDetail(null);
+    setOwnershipDiag(null);
+
+    try {
+      const newRoadmapId = await saveRoadmap(draft.studentId, draft.input);
+      setUnsavedDraft((prev) =>
+        prev?.studentId === draft.studentId ? null : prev
+      );
+
+      if (activeStudentIdRef.current === draft.studentId) {
+        setPreviewUnsaved(false);
+        setActiveRoadmapId(newRoadmapId);
+        setWorkflowStatus("saved");
+        setSaveErrorDetail(null);
+        setOwnershipDiag(null);
+        setMilestoneFilter("all");
+        setStageFilter("all");
+        if (draft.input.milestones[0]) {
+          setExpandedMilestoneIds({ [draft.input.milestones[0].id]: true });
+        }
+      }
+
+      if (draft.fallbackReason) {
+        notifyWarning(draft.fallbackReason, "Roadmap Saved (Fallback)");
+      } else {
+        notifySuccess(
+          `Saved ${
+            draft.input.generationMode === "gemini" ? "Gemini-personalized" : "deterministic"
+          } ${draft.input.careerTitle} roadmap for ${studentDisplayName}.`,
+          "Roadmap Saved"
+        );
+      }
+    } catch (saveErr) {
+      const parsed = parseFirestoreSaveError(saveErr);
+      const diag = await verifyParentStudentOwnership(
+        draft.studentId,
+        user?.uid ?? "",
+        draft.input
+      );
+      if (activeStudentIdRef.current === draft.studentId) {
+        setWorkflowStatus("save_failed");
+        setSaveErrorDetail(parsed);
+        setPreviewUnsaved(true);
+        setOwnershipDiag(diag);
+      }
+      notifyError(
+        `Roadmap generated, but Firestore save failed: ${parsed.message}`,
+        "Save Failed"
+      );
+    } finally {
+      saveInFlightRef.current = false;
+      setSavingRoadmap(false);
+    }
+  };
+
   const handleGenerateRoadmap = async (preferDeterministic: boolean) => {
-    if (!selectedStudent || !liveSkillGaps) return;
+    if (!selectedStudent || !liveSkillGaps || generating || saveInFlightRef.current) return;
     if (selectedStudent.status === "archived") {
       notifyWarning(
         "Restore this archived student before generating a new roadmap.",
@@ -355,6 +632,11 @@ export function LearningRoadmapPage() {
       );
       return;
     }
+
+    const targetStudent = selectedStudent;
+    const targetCareer = selectedCareer;
+    const targetSkillGaps = liveSkillGaps;
+    const myGenToken = ++generationTokenRef.current;
 
     const effectivePrefs: LearningPreferences = {
       learningLevel: prefsDraft.learningLevel,
@@ -365,31 +647,35 @@ export function LearningRoadmapPage() {
     };
 
     setGenerating(true);
+    setWorkflowStatus("generating");
+    setSaveErrorDetail(null);
+    setOwnershipDiag(null);
+
+    let generatedResult: {
+      roadmap: ReturnType<typeof buildDeterministicRoadmap>;
+      generationMode: "gemini" | "deterministic";
+      modelUsed: string;
+      fallbackReason?: string;
+    };
+
     try {
       const latestEval = latestAssessment
         ? evaluateAcademicPerformance(latestAssessment)
         : null;
 
-      let generatedResult: {
-        roadmap: ReturnType<typeof buildDeterministicRoadmap>;
-        generationMode: "gemini" | "deterministic";
-        modelUsed: string;
-        fallbackReason?: string;
-      };
-
       try {
         generatedResult = await generateLearningRoadmap({
           student: {
-            id: selectedStudent.id,
-            fullName: selectedStudent.fullName,
-            academicLevel: selectedStudent.academicLevel,
-            majorOrTrack: selectedStudent.majorOrTrack,
-            targetGoal: selectedStudent.targetGoal,
-            careerInterests: selectedStudent.careerInterests,
+            id: targetStudent.id,
+            fullName: targetStudent.fullName,
+            academicLevel: targetStudent.academicLevel,
+            majorOrTrack: targetStudent.majorOrTrack,
+            targetGoal: targetStudent.targetGoal,
+            careerInterests: targetStudent.careerInterests,
           },
-          careerId: selectedCareer.id,
+          careerId: targetCareer.id,
           preferences: effectivePrefs,
-          skillGapSummary: liveSkillGaps,
+          skillGapSummary: targetSkillGaps,
           latestAssessmentSummary:
             latestAssessment && latestEval
               ? {
@@ -403,9 +689,9 @@ export function LearningRoadmapPage() {
         });
       } catch (serverErr) {
         const draft = buildDeterministicRoadmap({
-          student: selectedStudent,
-          career: selectedCareer,
-          skillGapSummary: liveSkillGaps,
+          student: targetStudent,
+          career: targetCareer,
+          skillGapSummary: targetSkillGaps,
           preferences: effectivePrefs,
           latestAssessment,
         });
@@ -419,20 +705,42 @@ export function LearningRoadmapPage() {
               : "Generated deterministic skill-gap roadmap locally.",
         };
       }
-
-      const progressSummary = computeRoadmapProgress(
-        generatedResult.roadmap.milestones,
-        effectivePrefs.weeklyHours
+    } catch (genErr) {
+      if (generationTokenRef.current === myGenToken) {
+        setWorkflowStatus("idle");
+        setGenerating(false);
+      }
+      notifyError(
+        genErr instanceof Error ? genErr.message : "Could not generate roadmap.",
+        "Generation Failed"
       );
+      return;
+    }
 
-      const newRoadmapId = await saveRoadmap(selectedStudent.id, {
-        careerId: selectedCareer.id,
-        careerTitle: selectedCareer.title,
+    if (
+      generationTokenRef.current !== myGenToken ||
+      activeStudentIdRef.current !== targetStudent.id
+    ) {
+      setGenerating(false);
+      return;
+    }
+
+    const progressSummary = computeRoadmapProgress(
+      generatedResult.roadmap.milestones,
+      effectivePrefs.weeklyHours
+    );
+
+    const draft: UnsavedRoadmapDraft = {
+      studentId: targetStudent.id,
+      fallbackReason: generatedResult.fallbackReason,
+      input: {
+        careerId: targetCareer.id,
+        careerTitle: targetCareer.title,
         title: generatedResult.roadmap.title,
         generationMode: generatedResult.generationMode,
         modelUsed: generatedResult.modelUsed,
         preferences: effectivePrefs,
-        skillGapSummary: liveSkillGaps,
+        skillGapSummary: targetSkillGaps,
         stages: generatedResult.roadmap.stages,
         milestones: generatedResult.roadmap.milestones,
         resourceIds: generatedResult.roadmap.resourceIds,
@@ -440,31 +748,50 @@ export function LearningRoadmapPage() {
         totalEstimatedWeeks: generatedResult.roadmap.totalEstimatedWeeks,
         totalEstimatedHours: generatedResult.roadmap.totalEstimatedHours,
         progressSummary,
-      });
+      },
+    };
 
-      setActiveRoadmapId(newRoadmapId);
-      setMilestoneFilter("all");
-      if (generatedResult.roadmap.milestones[0]) {
-        setExpandedMilestoneIds({ [generatedResult.roadmap.milestones[0].id]: true });
-      }
+    // Preserve generated roadmap in React state before attempting Firestore save
+    setUnsavedDraft(draft);
+    setPreviewUnsaved(true);
+    setMilestoneFilter("all");
+    setStageFilter("all");
+    if (draft.input.milestones[0]) {
+      setExpandedMilestoneIds({ [draft.input.milestones[0].id]: true });
+    }
+    setGenerating(false);
 
-      if (generatedResult.fallbackReason) {
-        notifyWarning(generatedResult.fallbackReason, "Fallback Roadmap Saved");
-      } else {
-        notifySuccess(
-          `Saved ${
-            generatedResult.generationMode === "gemini" ? "Gemini-personalized" : "deterministic"
-          } ${selectedCareer.title} roadmap for ${selectedStudent.fullName}.`,
-          "Roadmap Generated"
-        );
+    await persistGeneratedDraft(draft, targetStudent.fullName);
+  };
+
+  const handleRetrySaveDraft = async () => {
+    if (!unsavedDraftForStudent || saveInFlightRef.current) return;
+    const targetStudent = students.find((s) => s.id === unsavedDraftForStudent.studentId);
+    await persistGeneratedDraft(unsavedDraftForStudent, targetStudent?.fullName ?? "Student");
+  };
+
+  const runSerializedRoadmapUpdate = (task: () => Promise<void>): Promise<void> => {
+    const next = updateQueueRef.current.then(task, task);
+    updateQueueRef.current = next.catch(() => undefined);
+    return next;
+  };
+
+  const handleJumpToMilestone = (targetMilestoneId: string, toastTitle?: string) => {
+    setMilestoneFilter("all");
+    setStageFilter("all");
+    setExpandedMilestoneIds((prev) => ({
+      ...prev,
+      [targetMilestoneId]: true,
+    }));
+    window.setTimeout(() => {
+      const el = document.getElementById(`milestone-${targetMilestoneId}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 50);
+    if (toastTitle) {
+      const target = displayedRoadmap?.milestones.find((m) => m.id === targetMilestoneId);
+      if (target) {
+        notifyInfo(`Opened "${target.title}".`, toastTitle);
       }
-    } catch (err) {
-      notifyError(
-        err instanceof Error ? err.message : "Could not generate or save roadmap.",
-        "Generation Failed"
-      );
-    } finally {
-      setGenerating(false);
     }
   };
 
@@ -472,155 +799,230 @@ export function LearningRoadmapPage() {
     milestoneId: string,
     nextStatus: RoadmapMilestoneStatus
   ) => {
-    if (!activeRoadmap || !selectedStudent) return;
-    const prevMilestone = activeRoadmap.milestones.find((m) => m.id === milestoneId);
-    if (!prevMilestone || prevMilestone.status === nextStatus) return;
+    await runSerializedRoadmapUpdate(async () => {
+      const currentRoadmap = latestActiveRoadmapRef.current;
+      const studentId = activeStudentIdRef.current;
+      if (!currentRoadmap || !studentId || currentRoadmap.studentId !== studentId) return;
 
-    const updatedMilestones = activeRoadmap.milestones.map((m) => {
-      if (m.id !== milestoneId) return m;
-      return {
-        ...m,
-        status: nextStatus,
-        completedAtMs: nextStatus === "completed" ? Date.now() : null,
-      };
-    });
+      const prevMilestone = currentRoadmap.milestones.find((m) => m.id === milestoneId);
+      if (!prevMilestone || prevMilestone.status === nextStatus) return;
 
-    const nextProgress = computeRoadmapProgress(
-      updatedMilestones,
-      activeRoadmap.preferences.weeklyHours
-    );
+      if (nextStatus === "in_progress" || nextStatus === "completed") {
+        const prereqs = computeMilestonePrerequisiteInfo(
+          currentRoadmap.stages,
+          currentRoadmap.milestones
+        );
+        const prereq = prereqs[milestoneId];
+        if (prereq && !prereq.unlocked) {
+          notifyWarning(
+            `Complete prerequisite "${prereq.blockingPrerequisiteLabel ?? "prior milestone"}" first.`,
+            "Prerequisite Required"
+          );
+          if (prereq.blockingMilestoneId) {
+            handleJumpToMilestone(prereq.blockingMilestoneId);
+          }
+          return;
+        }
+      }
 
-    setUpdatingProgress(true);
-    try {
-      await updateRoadmapProgress(selectedStudent.id, activeRoadmap.id, {
-        milestones: updatedMilestones,
-        preferences: activeRoadmap.preferences,
-        progressSummary: nextProgress,
-        totalEstimatedWeeks: activeRoadmap.totalEstimatedWeeks,
-        totalEstimatedHours: activeRoadmap.totalEstimatedHours,
+      const updatedMilestones = currentRoadmap.milestones.map((m) => {
+        if (m.id !== milestoneId) return m;
+        return {
+          ...m,
+          status: nextStatus,
+          completedAtMs: nextStatus === "completed" ? Date.now() : null,
+        };
       });
 
-      if (nextStatus === "completed") {
-        notifySuccess(
-          `Completed "${prevMilestone.title}" (${nextProgress.completionPercentage}% overall).`,
-          "Milestone Completed"
-        );
-      } else if (prevMilestone.status === "completed") {
-        notifyInfo(`Reopened "${prevMilestone.title}" for further practice.`, "Milestone Reopened");
-      } else {
-        notifyInfo(`Started "${prevMilestone.title}".`, "Milestone In Progress");
-      }
-    } catch (err) {
-      notifyError(
-        err instanceof Error ? err.message : "Failed to update milestone progress.",
-        "Update Failed"
+      const nextProgress = computeRoadmapProgress(
+        updatedMilestones,
+        currentRoadmap.preferences.weeklyHours
       );
-    } finally {
-      setUpdatingProgress(false);
-    }
+
+      latestActiveRoadmapRef.current = {
+        ...currentRoadmap,
+        milestones: updatedMilestones,
+        progressSummary: nextProgress,
+      };
+
+      setUpdatingProgress(true);
+      try {
+        await updateRoadmapProgress(studentId, currentRoadmap.id, {
+          milestones: updatedMilestones,
+          preferences: currentRoadmap.preferences,
+          progressSummary: nextProgress,
+          totalEstimatedWeeks: currentRoadmap.totalEstimatedWeeks,
+          totalEstimatedHours: currentRoadmap.totalEstimatedHours,
+        });
+
+        if (nextStatus === "completed") {
+          notifySuccess(
+            `Completed "${prevMilestone.title}" (${nextProgress.completionPercentage}% overall).`,
+            "Milestone Completed"
+          );
+        } else if (prevMilestone.status === "completed") {
+          notifyInfo(
+            `Reopened "${prevMilestone.title}" for further practice.`,
+            "Milestone Reopened"
+          );
+        } else if (nextStatus === "not_started") {
+          notifyInfo(`Paused "${prevMilestone.title}".`, "Milestone Paused");
+        } else {
+          notifyInfo(`Started "${prevMilestone.title}".`, "Milestone In Progress");
+        }
+      } catch (err) {
+        latestActiveRoadmapRef.current = currentRoadmap;
+        notifyError(
+          err instanceof Error ? err.message : "Failed to update milestone progress.",
+          "Update Failed"
+        );
+      } finally {
+        setUpdatingProgress(false);
+      }
+    });
   };
 
   const handleSaveMilestoneNotes = async (milestoneId: string, notes: string) => {
-    if (!activeRoadmap || !selectedStudent) return;
-    const updatedMilestones = activeRoadmap.milestones.map((m) =>
-      m.id === milestoneId ? { ...m, notes } : m
-    );
-    const nextProgress = computeRoadmapProgress(
-      updatedMilestones,
-      activeRoadmap.preferences.weeklyHours
-    );
+    await runSerializedRoadmapUpdate(async () => {
+      const currentRoadmap = latestActiveRoadmapRef.current;
+      const studentId = activeStudentIdRef.current;
+      if (!currentRoadmap || !studentId || currentRoadmap.studentId !== studentId) return;
 
-    try {
-      await updateRoadmapProgress(selectedStudent.id, activeRoadmap.id, {
-        milestones: updatedMilestones,
-        preferences: activeRoadmap.preferences,
-        progressSummary: nextProgress,
-        totalEstimatedWeeks: activeRoadmap.totalEstimatedWeeks,
-        totalEstimatedHours: activeRoadmap.totalEstimatedHours,
-      });
-      notifySuccess("Saved milestone study notes to Firestore.", "Notes Saved");
-    } catch (err) {
-      notifyError(
-        err instanceof Error ? err.message : "Could not save milestone notes.",
-        "Save Failed"
+      const updatedMilestones = currentRoadmap.milestones.map((m) =>
+        m.id === milestoneId ? { ...m, notes } : m
       );
-    }
+      const nextProgress = computeRoadmapProgress(
+        updatedMilestones,
+        currentRoadmap.preferences.weeklyHours
+      );
+
+      latestActiveRoadmapRef.current = {
+        ...currentRoadmap,
+        milestones: updatedMilestones,
+        progressSummary: nextProgress,
+      };
+
+      try {
+        await updateRoadmapProgress(studentId, currentRoadmap.id, {
+          milestones: updatedMilestones,
+          preferences: currentRoadmap.preferences,
+          progressSummary: nextProgress,
+          totalEstimatedWeeks: currentRoadmap.totalEstimatedWeeks,
+          totalEstimatedHours: currentRoadmap.totalEstimatedHours,
+        });
+        notifySuccess("Saved milestone study notes to Firestore.", "Notes Saved");
+      } catch (err) {
+        latestActiveRoadmapRef.current = currentRoadmap;
+        notifyError(
+          err instanceof Error ? err.message : "Could not save milestone notes.",
+          "Save Failed"
+        );
+        throw err;
+      }
+    });
   };
 
   const handleUpdateWeeklyHours = async () => {
-    if (!activeRoadmap || !selectedStudent) return;
-    const safeHours = Math.min(80, Math.max(1, Math.round(Number(weeklyHoursEdit) || 10)));
-    const nextPrefs: LearningPreferences = {
-      ...activeRoadmap.preferences,
-      weeklyHours: safeHours,
-    };
-    const nextProgress = computeRoadmapProgress(activeRoadmap.milestones, safeHours);
-    const nextTotalWeeks = Math.max(
-      1,
-      Math.ceil(activeRoadmap.totalEstimatedHours / safeHours)
-    );
+    await runSerializedRoadmapUpdate(async () => {
+      const currentRoadmap = latestActiveRoadmapRef.current;
+      const studentId = activeStudentIdRef.current;
+      if (!currentRoadmap || !studentId || currentRoadmap.studentId !== studentId) return;
 
-    setUpdatingProgress(true);
-    try {
-      await updateRoadmapProgress(selectedStudent.id, activeRoadmap.id, {
-        milestones: activeRoadmap.milestones,
+      const safeHours = Math.min(80, Math.max(1, Math.round(Number(weeklyHoursEdit) || 10)));
+      const nextPrefs: LearningPreferences = {
+        ...currentRoadmap.preferences,
+        weeklyHours: safeHours,
+      };
+      const nextProgress = computeRoadmapProgress(currentRoadmap.milestones, safeHours);
+      const nextTotalWeeks = Math.min(
+        104,
+        Math.max(1, Math.ceil(currentRoadmap.totalEstimatedHours / safeHours))
+      );
+
+      latestActiveRoadmapRef.current = {
+        ...currentRoadmap,
         preferences: nextPrefs,
         progressSummary: nextProgress,
         totalEstimatedWeeks: nextTotalWeeks,
-        totalEstimatedHours: activeRoadmap.totalEstimatedHours,
-      });
-      notifyInfo(
-        `Updated study pace to ${safeHours} hrs/week (~${nextProgress.remainingWeeks} weeks remaining).`,
-        "Schedule Updated"
-      );
-    } catch (err) {
-      notifyError(
-        err instanceof Error ? err.message : "Failed to update weekly study hours.",
-        "Update Failed"
-      );
-    } finally {
-      setUpdatingProgress(false);
-    }
+      };
+
+      setUpdatingProgress(true);
+      try {
+        await updateRoadmapProgress(studentId, currentRoadmap.id, {
+          milestones: currentRoadmap.milestones,
+          preferences: nextPrefs,
+          progressSummary: nextProgress,
+          totalEstimatedWeeks: nextTotalWeeks,
+          totalEstimatedHours: currentRoadmap.totalEstimatedHours,
+        });
+        notifyInfo(
+          `Updated study pace to ${safeHours} hrs/week (~${nextProgress.remainingWeeks} weeks remaining).`,
+          "Schedule Updated"
+        );
+      } catch (err) {
+        latestActiveRoadmapRef.current = currentRoadmap;
+        notifyError(
+          err instanceof Error ? err.message : "Failed to update weekly study hours.",
+          "Update Failed"
+        );
+      } finally {
+        setUpdatingProgress(false);
+      }
+    });
   };
 
   const handleConfirmResetProgress = async () => {
-    if (!activeRoadmap || !selectedStudent) return;
-    const resetMilestones = activeRoadmap.milestones.map((m) => ({
-      ...m,
-      status: "not_started" as const,
-      completedAtMs: null,
-    }));
-    const resetProgress = computeRoadmapProgress(
-      resetMilestones,
-      activeRoadmap.preferences.weeklyHours
-    );
+    await runSerializedRoadmapUpdate(async () => {
+      const currentRoadmap = latestActiveRoadmapRef.current;
+      const studentId = activeStudentIdRef.current;
+      if (!currentRoadmap || !studentId || currentRoadmap.studentId !== studentId) return;
 
-    setUpdatingProgress(true);
-    try {
-      await updateRoadmapProgress(selectedStudent.id, activeRoadmap.id, {
-        milestones: resetMilestones,
-        preferences: activeRoadmap.preferences,
-        progressSummary: resetProgress,
-        totalEstimatedWeeks: activeRoadmap.totalEstimatedWeeks,
-        totalEstimatedHours: activeRoadmap.totalEstimatedHours,
-      });
-      setConfirmResetOpen(false);
-      notifyInfo("Reset milestone completion progress to 0%.", "Progress Reset");
-    } catch (err) {
-      notifyError(
-        err instanceof Error ? err.message : "Could not reset roadmap progress.",
-        "Reset Failed"
+      const resetMilestones = currentRoadmap.milestones.map((m) => ({
+        ...m,
+        status: "not_started" as const,
+        completedAtMs: null,
+      }));
+      const resetProgress = computeRoadmapProgress(
+        resetMilestones,
+        currentRoadmap.preferences.weeklyHours
       );
-    } finally {
-      setUpdatingProgress(false);
-    }
+
+      latestActiveRoadmapRef.current = {
+        ...currentRoadmap,
+        milestones: resetMilestones,
+        progressSummary: resetProgress,
+      };
+
+      setUpdatingProgress(true);
+      try {
+        await updateRoadmapProgress(studentId, currentRoadmap.id, {
+          milestones: resetMilestones,
+          preferences: currentRoadmap.preferences,
+          progressSummary: resetProgress,
+          totalEstimatedWeeks: currentRoadmap.totalEstimatedWeeks,
+          totalEstimatedHours: currentRoadmap.totalEstimatedHours,
+        });
+        setConfirmResetOpen(false);
+        notifyInfo("Reset milestone completion progress to 0%.", "Progress Reset");
+      } catch (err) {
+        latestActiveRoadmapRef.current = currentRoadmap;
+        notifyError(
+          err instanceof Error ? err.message : "Could not reset roadmap progress.",
+          "Reset Failed"
+        );
+      } finally {
+        setUpdatingProgress(false);
+      }
+    });
   };
 
   const handleDeleteRoadmap = async (roadmap: StudentLearningRoadmap) => {
     try {
       await deleteRoadmap(roadmap.studentId, roadmap.id);
       if (activeRoadmapId === roadmap.id) {
-        setActiveRoadmapId(null);
+        const remaining = savedRoadmaps.filter((r) => r.id !== roadmap.id);
+        setActiveRoadmapId(remaining[0]?.id ?? null);
+        setConfirmResetOpen(false);
       }
       setConfirmDeleteId(null);
       notifySuccess(`Deleted "${roadmap.title}".`, "Roadmap Deleted");
@@ -634,14 +1036,7 @@ export function LearningRoadmapPage() {
 
   const handleContinueLearning = () => {
     if (!nextActionableMilestone) return;
-    setMilestoneFilter("all");
-    setExpandedMilestoneIds((prev) => ({
-      ...prev,
-      [nextActionableMilestone.id]: true,
-    }));
-    const el = document.getElementById(`milestone-${nextActionableMilestone.id}`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
-    notifyInfo(`Jumped to "${nextActionableMilestone.title}".`, "Continue Learning");
+    handleJumpToMilestone(nextActionableMilestone.id, "Continue Learning");
   };
 
   const loading =
@@ -782,12 +1177,28 @@ export function LearningRoadmapPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <label className="flex items-center gap-2">
-                <span className="text-xs text-[#A1A1AA] whitespace-nowrap">Switch Student:</span>
-                <select
+              <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                <label
+                  id="roadmap-student-select-label"
+                  htmlFor="roadmap-student-select"
+                  className="text-xs text-[#A1A1AA] whitespace-nowrap shrink-0"
+                >
+                  Switch Student:
+                </label>
+                <CustomSelect
+                  id="roadmap-student-select"
+                  labelledBy="roadmap-student-select-label"
                   value={selectedStudentId ?? ""}
-                  onChange={(e) => {
-                    const nextId = e.target.value || null;
+                  options={studentSelectOptions}
+                  searchable={students.length >= 6}
+                  searchPlaceholder="Search students..."
+                  size="sm"
+                  align="right"
+                  leadingIcon={Users}
+                  className="w-full sm:w-[240px]"
+                  panelClassName="sm:w-[300px]"
+                  onChange={(nextValue) => {
+                    const nextId = nextValue || null;
                     setSelectedStudentId(nextId);
                     const nextStudent = students.find((s) => s.id === nextId);
                     if (nextStudent) {
@@ -798,17 +1209,10 @@ export function LearningRoadmapPage() {
                       );
                     }
                   }}
-                  className="bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3 py-1.5 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED] max-w-[230px]"
-                >
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.fullName}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
 
-              {activeRoadmap && nextActionableMilestone && (
+              {displayedRoadmap && nextActionableMilestone && (
                 <button
                   type="button"
                   onClick={handleContinueLearning}
@@ -886,16 +1290,21 @@ export function LearningRoadmapPage() {
 
               <div className="space-y-2">
                 <label
+                  id="roadmap-career-select-label"
                   htmlFor="roadmap-career-select"
-                  className="block text-xs font-medium text-[#A1A1AA]"
+                  className="block text-[11px] font-semibold tracking-wider uppercase text-[#A1A1AA]"
                 >
-                  Target Career Path
+                  SELECT TARGET CAREER
                 </label>
-                <select
+                <CustomSelect
                   id="roadmap-career-select"
+                  labelledBy="roadmap-career-select-label"
                   value={selectedCareerId}
-                  onChange={(e) => {
-                    const nextCareerId = e.target.value;
+                  options={careerSelectOptions}
+                  searchable={true}
+                  searchPlaceholder="Search career paths or skills..."
+                  leadingIcon={Compass}
+                  onChange={(nextCareerId) => {
                     setSelectedCareerId(nextCareerId);
                     const nextCareer = CAREER_PROFILES.find((c) => c.id === nextCareerId);
                     if (nextCareer) {
@@ -906,15 +1315,7 @@ export function LearningRoadmapPage() {
                       );
                     }
                   }}
-                  className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3.5 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-                >
-                  {CAREER_PROFILES.map((career) => (
-                    <option key={career.id} value={career.id}>
-                      {career.title}
-                      {career.id === topRecommendedCareerId ? " (Top Recommended)" : ""}
-                    </option>
-                  ))}
-                </select>
+                />
                 <p className="text-xs text-[#71717A] leading-relaxed">
                   {selectedCareer.shortDescription}
                   {selectedCareerCompatScore !== null
@@ -987,51 +1388,46 @@ export function LearningRoadmapPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label
+                    id="pref-level-label"
                     htmlFor="pref-level"
                     className="block text-xs font-medium text-[#A1A1AA]"
                   >
                     Learning Level
                   </label>
-                  <select
+                  <CustomSelect
                     id="pref-level"
+                    labelledBy="pref-level-label"
                     value={prefsDraft.learningLevel}
-                    onChange={(e) =>
+                    options={LEARNING_LEVEL_OPTIONS}
+                    onChange={(nextLevel) =>
                       setPrefsDraft((prev) => ({
                         ...prev,
-                        learningLevel: e.target.value as LearningLevel,
+                        learningLevel: nextLevel as LearningLevel,
                       }))
                     }
-                    className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3.5 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-                  >
-                    <option value="Beginner">Beginner</option>
-                    <option value="Intermediate">Intermediate</option>
-                    <option value="Advanced">Advanced</option>
-                  </select>
+                  />
                 </div>
 
                 <div className="space-y-1.5">
                   <label
+                    id="pref-format-label"
                     htmlFor="pref-format"
                     className="block text-xs font-medium text-[#A1A1AA]"
                   >
                     Learning Format Preference
                   </label>
-                  <select
+                  <CustomSelect
                     id="pref-format"
+                    labelledBy="pref-format-label"
                     value={prefsDraft.learningPreference}
-                    onChange={(e) =>
+                    options={LEARNING_FORMAT_OPTIONS}
+                    onChange={(nextFormat) =>
                       setPrefsDraft((prev) => ({
                         ...prev,
-                        learningPreference: e.target.value as LearningFormatPreference,
+                        learningPreference: nextFormat as LearningFormatPreference,
                       }))
                     }
-                    className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3.5 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-                  >
-                    <option value="mixed">Mixed (Docs + Projects)</option>
-                    <option value="documentation">Official Documentation</option>
-                    <option value="video">Guided Courses / Interactive</option>
-                    <option value="hands_on">Hands-On Projects First</option>
-                  </select>
+                  />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1090,7 +1486,7 @@ export function LearningRoadmapPage() {
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    disabled={generating}
+                    disabled={generating || savingRoadmap}
                     onClick={() => void handleGenerateRoadmap(true)}
                     className="px-3.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-[#F4F4F6] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
@@ -1099,13 +1495,17 @@ export function LearningRoadmapPage() {
 
                   <button
                     type="button"
-                    disabled={generating}
+                    disabled={generating || savingRoadmap}
                     onClick={() => void handleGenerateRoadmap(false)}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-sm font-medium text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>
-                      {generating ? "Generating Roadmap..." : "Generate Personalized Roadmap"}
+                      {generating
+                        ? "Generating Roadmap..."
+                        : savingRoadmap
+                          ? "Saving Roadmap..."
+                          : "Generate Personalized Roadmap"}
                     </span>
                   </button>
                 </div>
@@ -1113,8 +1513,136 @@ export function LearningRoadmapPage() {
             </div>
           </section>
 
+          {/* Distinct Generation & Firestore Save Lifecycle Status Banner */}
+          {workflowStatus !== "idle" &&
+            (workflowStatus !== "save_failed" || Boolean(unsavedDraftForStudent)) && (
+            <section
+              aria-live="polite"
+              className={`rounded-xl border px-5 py-4 flex flex-col gap-3 ${
+                workflowStatus === "save_failed"
+                  ? "bg-red-950/25 border-red-500/40"
+                  : workflowStatus === "saved"
+                    ? "bg-emerald-950/20 border-emerald-500/35"
+                    : "bg-[#15151C] border-[#7C3AED]/40"
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  {workflowStatus === "generating" || workflowStatus === "generated_saving" ? (
+                    <span className="w-7 h-7 min-w-[1.75rem] min-h-[1.75rem] aspect-square shrink-0 flex-none rounded-full bg-[#7C3AED]/15 border border-[#7C3AED]/40 flex items-center justify-center">
+                      <Loader2 className="w-3.5 h-3.5 text-[#A78BFA] animate-spin shrink-0" />
+                    </span>
+                  ) : workflowStatus === "saved" ? (
+                    <span className="w-7 h-7 min-w-[1.75rem] min-h-[1.75rem] aspect-square shrink-0 flex-none rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </span>
+                  ) : (
+                    <span className="w-7 h-7 min-w-[1.75rem] min-h-[1.75rem] aspect-square shrink-0 flex-none rounded-full bg-red-500/15 border border-red-400/40 flex items-center justify-center">
+                      <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    </span>
+                  )}
+
+                  <div className="space-y-1 text-xs min-w-0">
+                    <p className="font-semibold text-[#F4F4F6]">
+                      {workflowStatus === "generating" && "Generating personalized roadmap..."}
+                      {workflowStatus === "generated_saving" &&
+                        "Roadmap generated · Saving roadmap to Cloud Firestore..."}
+                      {workflowStatus === "saved" &&
+                        "Roadmap generated · Roadmap saved to Cloud Firestore."}
+                      {workflowStatus === "save_failed" &&
+                        "Roadmap generated · Save failed (generated plan preserved below)"}
+                    </p>
+
+                    {workflowStatus === "save_failed" && saveErrorDetail && (
+                      <div className="space-y-1 text-red-200/90">
+                        <p>
+                          Firestore error:{" "}
+                          <span className="font-mono-tabular text-red-100">
+                            {saveErrorDetail.message}
+                          </span>
+                        </p>
+                        {saveErrorDetail.path && (
+                          <p className="text-[11px] text-red-200/80 font-mono-tabular">
+                            Operation: {saveErrorDetail.operationType ?? "create"} · Path:{" "}
+                            {saveErrorDetail.path}
+                          </p>
+                        )}
+                        {ownershipDiag && (
+                          <div className="space-y-1 text-[11px] text-[#E4E4E7] font-mono-tabular">
+                            <p>
+                              Target: {ownershipDiag.firebaseProjectId} /{" "}
+                              {ownershipDiag.firestoreDatabaseId}
+                            </p>
+                            <p>
+                              Auth · uid: {ownershipDiag.authUid ?? "none"} · emailVerified:{" "}
+                              {ownershipDiag.emailVerified === null
+                                ? "unknown"
+                                : String(ownershipDiag.emailVerified)}{" "}
+                              · parentReadable: {String(ownershipDiag.readable)} ·
+                              studentOwnerMatch:{" "}
+                              {ownershipDiag.studentOwnerMatchesAuthUid === null
+                                ? "unverified"
+                                : String(ownershipDiag.studentOwnerMatchesAuthUid)}{" "}
+                              · payloadOwnerMatch:{" "}
+                              {String(ownershipDiag.payloadOwnerMatchesAuthUid)}
+                              {ownershipDiag.readError
+                                ? ` · parentReadError: ${ownershipDiag.readError}`
+                                : ""}
+                            </p>
+                            {ownershipDiag.payloadValidation && (
+                              <p
+                                className={
+                                  ownershipDiag.payloadValidation.valid
+                                    ? "text-emerald-300"
+                                    : "text-amber-300"
+                                }
+                              >
+                                Rules pre-flight:{" "}
+                                {ownershipDiag.payloadValidation.valid
+                                  ? "all payload & email checks passed locally"
+                                  : `failed checks -> ${ownershipDiag.payloadValidation.failedChecks.join(", ")}`}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {workflowStatus === "save_failed" && unsavedDraftForStudent && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={savingRoadmap}
+                      onClick={() => void handleRetrySaveDraft()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>{savingRoadmap ? "Saving..." : "Retry Save to Firestore"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingRoadmap}
+                      onClick={() => {
+                        setUnsavedDraft(null);
+                        setPreviewUnsaved(false);
+                        setWorkflowStatus("idle");
+                        setSaveErrorDetail(null);
+                        setOwnershipDiag(null);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer whitespace-nowrap"
+                    >
+                      Discard Draft
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* Active Roadmap Workspace OR Empty State */}
-          {!activeRoadmap || !activeProgress ? (
+          {!displayedRoadmap || !activeProgress ? (
             <EmptyState
               icon={Compass}
               title={`No saved learning roadmap for ${selectedStudent?.fullName ?? "this student"} yet`}
@@ -1128,23 +1656,28 @@ export function LearningRoadmapPage() {
                 <div className="px-6 py-5 border-b border-white/[0.08] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA]">
+                      {isUnsavedPreview && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-[11px] font-medium text-amber-200">
+                          Unsaved Draft (Not Yet in Firestore)
+                        </span>
+                      )}
                       <span className="text-[#D4AF37] font-medium">
-                        {activeRoadmap.careerTitle}
+                        {displayedRoadmap.careerTitle}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {activeRoadmap.generationMode === "gemini"
-                          ? `Gemini (${activeRoadmap.modelUsed})`
+                        {displayedRoadmap.generationMode === "gemini"
+                          ? `Gemini (${displayedRoadmap.modelUsed})`
                           : "Deterministic Engine"}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{activeRoadmap.preferences.learningLevel}</span>
+                      <span>{displayedRoadmap.preferences.learningLevel}</span>
                     </div>
                     <h2 className="text-lg font-semibold text-[#F4F4F6] truncate">
-                      {activeRoadmap.title}
+                      {displayedRoadmap.title}
                     </h2>
                     <p className="text-xs text-[#71717A]">
-                      {activeRoadmap.skillGapSummary.dataSourcesSummary}
+                      {displayedRoadmap.skillGapSummary.dataSourcesSummary}
                     </p>
                   </div>
 
@@ -1159,19 +1692,21 @@ export function LearningRoadmapPage() {
                         type="number"
                         min={1}
                         max={80}
+                        disabled={isUnsavedPreview}
                         value={weeklyHoursEdit}
                         onChange={(e) =>
                           setWeeklyHoursEdit(
                             Math.min(80, Math.max(1, Number(e.target.value) || 1))
                           )
                         }
-                        className="w-16 bg-[#0E0E12] border border-white/[0.1] rounded-lg px-2 py-1 text-xs font-mono-tabular text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
+                        className="w-16 bg-[#0E0E12] border border-white/[0.1] rounded-lg px-2 py-1 text-xs font-mono-tabular text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED] disabled:opacity-50"
                       />
                       <button
                         type="button"
                         disabled={
+                          isUnsavedPreview ||
                           updatingProgress ||
-                          weeklyHoursEdit === activeRoadmap.preferences.weeklyHours
+                          weeklyHoursEdit === displayedRoadmap.preferences.weeklyHours
                         }
                         onClick={() => void handleUpdateWeeklyHours()}
                         className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-40 text-xs font-medium text-[#F4F4F6] cursor-pointer whitespace-nowrap"
@@ -1184,7 +1719,7 @@ export function LearningRoadmapPage() {
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          disabled={updatingProgress}
+                          disabled={updatingProgress || isUnsavedPreview}
                           onClick={() => void handleConfirmResetProgress()}
                           className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-medium cursor-pointer"
                         >
@@ -1202,6 +1737,7 @@ export function LearningRoadmapPage() {
                       <button
                         type="button"
                         disabled={
+                          isUnsavedPreview ||
                           updatingProgress ||
                           (activeProgress.completedMilestones === 0 &&
                             activeProgress.inProgressMilestones === 0)
@@ -1340,7 +1876,9 @@ export function LearningRoadmapPage() {
                         Skills unlocked as milestones are marked complete
                       </p>
                     </div>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="w-7 h-7 min-w-[1.75rem] min-h-[1.75rem] aspect-square shrink-0 flex-none rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </span>
                   </div>
 
                   <div className="space-y-4 text-xs">
@@ -1383,7 +1921,7 @@ export function LearningRoadmapPage() {
 
               {/* Visual Stage-Based Roadmap & Expandable Interactive Milestones */}
               <section className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-semibold text-[#F4F4F6]">
                       Stage-Based Learning Milestones
@@ -1394,34 +1932,78 @@ export function LearningRoadmapPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-1 p-1 bg-[#15151C] border border-white/[0.08] rounded-lg self-start sm:self-auto">
-                    {(
-                      [
-                        { id: "all", label: "All" },
-                        { id: "remaining", label: "Remaining" },
-                        { id: "in_progress", label: "In Progress" },
-                        { id: "completed", label: "Completed" },
-                      ] as const
-                    ).map((tab) => (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setMilestoneFilter(tab.id)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                          milestoneFilter === tab.id
-                            ? "bg-[#7C3AED] text-white"
-                            : "text-[#A1A1AA] hover:text-[#F4F4F6]"
-                        }`}
+                  <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto">
+                    <div className="flex items-center gap-2">
+                      <label
+                        id="milestone-stage-filter-label"
+                        htmlFor="milestone-stage-filter"
+                        className="text-xs text-[#A1A1AA] whitespace-nowrap"
                       >
-                        {tab.label}
-                      </button>
-                    ))}
+                        Stage:
+                      </label>
+                      <CustomSelect
+                        id="milestone-stage-filter"
+                        labelledBy="milestone-stage-filter-label"
+                        value={stageFilter}
+                        size="sm"
+                        align="right"
+                        className="w-[210px]"
+                        panelClassName="w-[280px] max-w-[calc(100vw-2rem)]"
+                        options={stageFilterOptions}
+                        onChange={(nextStage) => setStageFilter(nextStage)}
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label
+                        id="milestone-status-filter-label"
+                        htmlFor="milestone-status-filter"
+                        className="text-xs text-[#A1A1AA] whitespace-nowrap"
+                      >
+                        Status:
+                      </label>
+                      <CustomSelect
+                        id="milestone-status-filter"
+                        labelledBy="milestone-status-filter-label"
+                        value={milestoneFilter}
+                        size="sm"
+                        align="right"
+                        className="w-[180px]"
+                        panelClassName="w-[240px] max-w-[calc(100vw-2rem)]"
+                        options={[
+                          {
+                            value: "all",
+                            label: `All (${displayedRoadmap.milestones.length})`,
+                            description: "Show every milestone across all stages",
+                          },
+                          {
+                            value: "remaining",
+                            label: `Remaining (${activeProgress.remainingMilestones})`,
+                            description: "Not started or currently in progress",
+                          },
+                          {
+                            value: "in_progress",
+                            label: `In Progress (${activeProgress.inProgressMilestones})`,
+                            description: "Milestones actively underway",
+                          },
+                          {
+                            value: "completed",
+                            label: `Completed (${activeProgress.completedMilestones})`,
+                            description: "Finished milestones and unlocked skills",
+                          },
+                        ]}
+                        onChange={(nextFilter) =>
+                          setMilestoneFilter(nextFilter as MilestoneFilter)
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-5">
-                  {activeRoadmap.stages.map((stage) => {
-                    const stageMilestonesAll = activeRoadmap.milestones.filter(
+                {(() => {
+                  const visibleStages = displayedRoadmap.stages.filter((stage) => {
+                    if (stageFilter !== "all" && stage.id !== stageFilter) return false;
+                    const stageMilestonesAll = displayedRoadmap.milestones.filter(
                       (m) => m.stageId === stage.id
                     );
                     const filteredMilestones = stageMilestonesAll.filter((m) => {
@@ -1429,70 +2011,121 @@ export function LearningRoadmapPage() {
                       if (milestoneFilter === "remaining") return m.status !== "completed";
                       return m.status === milestoneFilter;
                     });
+                    return filteredMilestones.length > 0 || (milestoneFilter === "all" && stageFilter === "all");
+                  });
 
-                    const stageCompleted = stageMilestonesAll.filter(
-                      (m) => m.status === "completed"
-                    ).length;
-
-                    if (filteredMilestones.length === 0 && milestoneFilter !== "all") {
-                      return null;
-                    }
-
+                  if (visibleStages.length === 0) {
                     return (
-                      <article
-                        key={stage.id}
-                        className="bg-[#15151C] border border-white/[0.08] rounded-xl p-6 space-y-4"
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-white/[0.06] pb-3.5">
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-[#D4AF37]">
-                              <span className="font-mono-tabular">
-                                Stage 0{stage.stageNumber}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>{stage.estimatedWeeks}w est.</span>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-[#A1A1AA]">
-                                {stage.skillsCovered.join(", ")}
+                      <div className="bg-[#15151C] border border-white/[0.08] rounded-xl p-6 text-center space-y-2">
+                        <p className="text-sm font-medium text-[#F4F4F6]">
+                          No milestones match the active Stage &amp; Status filters
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStageFilter("all");
+                            setMilestoneFilter("all");
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-[#A78BFA] cursor-pointer"
+                        >
+                          Clear Filters
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-5">
+                      {visibleStages.map((stage) => {
+                        const stageMilestonesAll = displayedRoadmap.milestones.filter(
+                          (m) => m.stageId === stage.id
+                        );
+                        const filteredMilestones = stageMilestonesAll.filter((m) => {
+                          if (milestoneFilter === "all") return true;
+                          if (milestoneFilter === "remaining") return m.status !== "completed";
+                          return m.status === milestoneFilter;
+                        });
+
+                        const stageCompleted = stageMilestonesAll.filter(
+                          (m) => m.status === "completed"
+                        ).length;
+
+                        return (
+                          <article
+                            key={stage.id}
+                            className="bg-[#15151C] border border-white/[0.08] rounded-xl p-6 space-y-4"
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-white/[0.06] pb-3.5">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-[#D4AF37]">
+                                  <span className="font-mono-tabular">
+                                    Stage 0{stage.stageNumber}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{stage.estimatedWeeks}w est.</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-[#A1A1AA]">
+                                    {stage.skillsCovered.join(", ")}
+                                  </span>
+                                </div>
+                                <h3 className="text-base font-semibold text-[#F4F4F6]">
+                                  {stage.title}
+                                </h3>
+                                <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                                  {stage.focusSummary}
+                                </p>
+                              </div>
+
+                              <span className="font-mono-tabular text-xs text-[#E4E4E7] whitespace-nowrap shrink-0">
+                                {stageCompleted}/{stageMilestonesAll.length} done
                               </span>
                             </div>
-                            <h3 className="text-base font-semibold text-[#F4F4F6]">
-                              {stage.title}
-                            </h3>
-                            <p className="text-xs text-[#A1A1AA] leading-relaxed">
-                              {stage.focusSummary}
-                            </p>
-                          </div>
 
-                          <span className="font-mono-tabular text-xs text-[#E4E4E7] whitespace-nowrap shrink-0">
-                            {stageCompleted}/{stageMilestonesAll.length} done
-                          </span>
-                        </div>
-
-                        <div className="divide-y divide-white/[0.06]">
-                          {filteredMilestones.map((ms) => (
-                            <MilestoneAccordionRow
-                              key={ms.id}
-                              milestone={ms}
-                              expanded={Boolean(expandedMilestoneIds[ms.id])}
-                              busy={updatingProgress}
-                              onToggleExpand={() =>
-                                setExpandedMilestoneIds((prev) => ({
-                                  ...prev,
-                                  [ms.id]: !prev[ms.id],
-                                }))
-                              }
-                              onChangeStatus={(status) =>
-                                void handleMilestoneStatusChange(ms.id, status)
-                              }
-                              onSaveNotes={(notes) => handleSaveMilestoneNotes(ms.id, notes)}
-                            />
-                          ))}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
+                            <div className="divide-y divide-white/[0.06]">
+                              {filteredMilestones.map((ms) => {
+                                const prereq = prerequisiteInfo[ms.id];
+                                const blockingId = prereq?.blockingMilestoneId;
+                                return (
+                                  <MilestoneAccordionRow
+                                    key={`${activeRoadmap?.id ?? "draft"}-${ms.id}`}
+                                    milestone={ms}
+                                    expanded={Boolean(expandedMilestoneIds[ms.id])}
+                                    busy={updatingProgress || isUnsavedPreview}
+                                    unlocked={prereq ? prereq.unlocked : true}
+                                    blockingPrerequisiteLabel={
+                                      prereq?.blockingPrerequisiteLabel ?? null
+                                    }
+                                    onJumpToPrerequisite={
+                                      blockingId
+                                        ? () =>
+                                            handleJumpToMilestone(
+                                              blockingId,
+                                              "Prerequisite Milestone"
+                                            )
+                                        : undefined
+                                    }
+                                    onToggleExpand={() =>
+                                      setExpandedMilestoneIds((prev) => ({
+                                        ...prev,
+                                        [ms.id]: !prev[ms.id],
+                                      }))
+                                    }
+                                    onChangeStatus={(status) =>
+                                      void handleMilestoneStatusChange(ms.id, status)
+                                    }
+                                    onSaveNotes={(notes) =>
+                                      handleSaveMilestoneNotes(ms.id, notes)
+                                    }
+                                  />
+                                );
+                              })}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </section>
 
               {/* Final Portfolio Capstone Specification */}
@@ -1501,23 +2134,23 @@ export function LearningRoadmapPage() {
                   <div className="flex items-center gap-2">
                     <Award className="w-4 h-4 text-[#D4AF37]" />
                     <h2 className="text-base font-semibold text-[#F4F4F6]">
-                      Final Portfolio Project: {activeRoadmap.portfolioCapstone.title}
+                      Final Portfolio Project: {displayedRoadmap.portfolioCapstone.title}
                     </h2>
                   </div>
                   <span className="text-xs text-[#A78BFA]">
-                    {activeRoadmap.portfolioCapstone.skillsApplied.join(" · ")}
+                    {displayedRoadmap.portfolioCapstone.skillsApplied.join(" · ")}
                   </span>
                 </div>
 
                 <p className="text-sm text-[#E4E4E7] leading-relaxed">
-                  {activeRoadmap.portfolioCapstone.description}
+                  {displayedRoadmap.portfolioCapstone.description}
                 </p>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-1 text-xs">
                   <div className="space-y-2">
                     <p className="font-semibold text-[#F4F4F6]">Required Deliverables</p>
                     <ul className="space-y-1.5 text-[#A1A1AA] list-disc list-inside">
-                      {activeRoadmap.portfolioCapstone.deliverables.map((d, i) => (
+                      {displayedRoadmap.portfolioCapstone.deliverables.map((d, i) => (
                         <li key={`del-${i}`} className="leading-relaxed">
                           {d}
                         </li>
@@ -1527,7 +2160,7 @@ export function LearningRoadmapPage() {
                   <div className="space-y-2">
                     <p className="font-semibold text-[#F4F4F6]">Evaluation Criteria</p>
                     <ul className="space-y-1.5 text-[#A1A1AA] list-disc list-inside">
-                      {activeRoadmap.portfolioCapstone.evaluationCriteria.map((c, i) => (
+                      {displayedRoadmap.portfolioCapstone.evaluationCriteria.map((c, i) => (
                         <li key={`eval-${i}`} className="leading-relaxed">
                           {c}
                         </li>
@@ -1606,17 +2239,21 @@ export function LearningRoadmapPage() {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setPreviewUnsaved(false);
                                   setActiveRoadmapId(item.id);
                                   setMilestoneFilter("all");
+                                  setStageFilter("all");
+                                  setExpandedMilestoneIds({});
+                                  setConfirmResetOpen(false);
                                   notifyInfo(`Loaded "${item.title}".`, "Roadmap Loaded");
                                 }}
                                 className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap ${
-                                  isActive
+                                  isActive && !isUnsavedPreview
                                     ? "bg-[#7C3AED]/25 text-[#F4F4F6] border border-[#7C3AED]/40"
                                     : "bg-white/[0.05] hover:bg-white/[0.1] text-[#A1A1AA] hover:text-[#F4F4F6]"
                                 }`}
                               >
-                                {isActive ? "Active" : "Load"}
+                                {isActive && !isUnsavedPreview ? "Active" : "Load"}
                               </button>
 
                               {confirmDeleteId === item.id ? (

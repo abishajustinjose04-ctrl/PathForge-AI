@@ -108,12 +108,19 @@ export function LearningRoadmapsProvider({ children }: { children: ReactNode }) 
   }, [authReady, uid, studentsLoading, studentIdsKey, refreshTick, students]);
 
   const refreshSingleStudent = useCallback(
-    async (studentId: string) => {
+    async (studentId: string, preferTopId?: string) => {
       if (!uid) return;
       const items = await listStudentLearningRoadmaps(uid, studentId);
+      const sorted = preferTopId
+        ? [...items].sort((a, b) => {
+            if (a.id === preferTopId && !a.createdAt?.toMillis?.()) return -1;
+            if (b.id === preferTopId && !b.createdAt?.toMillis?.()) return 1;
+            return (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
+          })
+        : items;
       setRoadmapsByStudent((prev) => ({
         ...prev,
-        [studentId]: items,
+        [studentId]: sorted,
       }));
     },
     [uid]
@@ -125,7 +132,7 @@ export function LearningRoadmapsProvider({ children }: { children: ReactNode }) 
         throw new Error("Authentication required to save a learning roadmap.");
       }
       const id = await createLearningRoadmapRecord(uid, studentId, input);
-      await refreshSingleStudent(studentId);
+      await refreshSingleStudent(studentId, id);
       return id;
     },
     [uid, refreshSingleStudent]

@@ -202,6 +202,7 @@ function sanitizeGeminiRoadmap(
 
   const milestones: RoadmapMilestone[] = [];
   const collectedResourceIds = new Set<string>();
+  const usedMilestoneIds = new Set<string>();
 
   for (let i = 0; i < Math.min(18, rawMilestones.length); i++) {
     const item = rawMilestones[i] as Record<string, unknown>;
@@ -232,8 +233,12 @@ function sanitizeGeminiRoadmap(
       Math.max(2, Math.round(Number(item.estimatedHours) || 6))
     );
 
+    const candidateId = clampStr(item.id, 30) || `ms-${i + 1}`;
+    const milestoneId = usedMilestoneIds.has(candidateId) ? `ms-${i + 1}` : candidateId;
+    usedMilestoneIds.add(milestoneId);
+
     milestones.push({
-      id: clampStr(item.id, 30) || `ms-${i + 1}`,
+      id: milestoneId,
       stageId,
       weekLabel: clampStr(item.weekLabel, 40) || `Milestone ${i + 1}`,
       title,
@@ -284,10 +289,32 @@ function sanitizeGeminiRoadmap(
     portfolioCapstone.skillsApplied = fallback.portfolioCapstone.skillsApplied;
   }
 
+  const safeWeeklyHours = Math.max(1, preferences.weeklyHours);
+  const maxRuleHours = Math.min(2000, safeWeeklyHours * 104);
+  const rawTotalHours = milestones.reduce((sum, m) => sum + m.estimatedHours, 0);
+
+  if (rawTotalHours > maxRuleHours && rawTotalHours > 0) {
+    const scale = maxRuleHours / rawTotalHours;
+    for (const ms of milestones) {
+      ms.estimatedHours = Math.max(1, Math.floor(ms.estimatedHours * scale));
+    }
+  }
+
+  for (const stage of stages) {
+    const stageMilestones = milestones.filter((m) => m.stageId === stage.id);
+    if (stageMilestones.length > 0) {
+      const stageHours = stageMilestones.reduce((sum, m) => sum + m.estimatedHours, 0);
+      stage.estimatedWeeks = Math.min(
+        52,
+        Math.max(1, Math.ceil(stageHours / safeWeeklyHours))
+      );
+    }
+  }
+
   const totalEstimatedHours = milestones.reduce((sum, m) => sum + m.estimatedHours, 0);
-  const totalEstimatedWeeks = Math.max(
-    1,
-    Math.ceil(totalEstimatedHours / Math.max(1, preferences.weeklyHours))
+  const totalEstimatedWeeks = Math.min(
+    104,
+    Math.max(1, Math.ceil(totalEstimatedHours / safeWeeklyHours))
   );
 
   return {

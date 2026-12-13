@@ -43,7 +43,7 @@ import type {
   UserProfile,
 } from "../types/domain";
 import { OperationType } from "../types/firebase";
-import { db, handleFirestoreError } from "./firebase";
+import { auth, db, FIREBASE_RUNTIME_TARGET, handleFirestoreError } from "./firebase";
 
 function clampString(value: string | undefined, maxLen: number): string {
   return (value ?? "").trim().slice(0, maxLen);
@@ -822,11 +822,347 @@ export async function listStudentLearningRoadmaps(
   }
 }
 
-export async function createLearningRoadmapRecord(
+export interface RoadmapRulesValidationCheck {
+  name: string;
+  passed: boolean;
+  detail?: string;
+}
+
+export interface RoadmapRulesValidationResult {
+  valid: boolean;
+  failedChecks: string[];
+  checks: RoadmapRulesValidationCheck[];
+}
+
+export interface ParentOwnershipDiagnostic {
+  readable: boolean;
+  exists: boolean | null;
+  authUid: string | null;
+  emailVerified: boolean | null;
+  firebaseProjectId: string;
+  firestoreDatabaseId: string;
+  studentOwnerMatchesAuthUid: boolean | null;
+  payloadOwnerMatchesAuthUid: boolean;
+  studentId: string;
+  readError?: string;
+  payloadValidation?: RoadmapRulesValidationResult;
+}
+
+const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+
+function isValidRulesId(val: unknown): val is string {
+  return typeof val === "string" && val.length >= 1 && val.length <= 128 && VALID_ID_REGEX.test(val);
+}
+
+function isStringArrayBounded(arr: unknown, maxLen: number): boolean {
+  if (!Array.isArray(arr) || arr.length > maxLen) return false;
+  return arr.length === 0 || typeof arr[0] === "string";
+}
+
+export function validateLearningRoadmapPayload(
+  payload: ReturnType<typeof buildLearningRoadmapWritePayload>,
+  authUid: string | null,
+  studentId: string,
+  emailVerified: boolean | null
+): RoadmapRulesValidationResult {
+  const checks: RoadmapRulesValidationCheck[] = [];
+  const push = (name: string, passed: boolean, detail?: string) => {
+    checks.push({ name, passed, ...(detail ? { detail } : {}) });
+  };
+
+  push("isSignedIn", Boolean(authUid), authUid ? undefined : "No authenticated UID.");
+  push(
+    "isVerifiedUser (email_verified == true)",
+    emailVerified === true,
+    emailVerified === true
+      ? undefined
+      : `auth.currentUser.emailVerified is ${String(emailVerified)}`
+  );
+  push("isValidId(studentId)", isValidRulesId(studentId));
+  push(
+    "ownerId matches authUid",
+    isValidRulesId(payload.ownerId) && Boolean(authUid) && payload.ownerId === authUid
+  );
+  push(
+    "studentId matches path",
+    isValidRulesId(payload.studentId) && payload.studentId === studentId
+  );
+
+  const expectedBaseKeys = [
+    "ownerId",
+    "studentId",
+    "careerId",
+    "careerTitle",
+    "title",
+    "generationMode",
+    "modelUsed",
+    "preferences",
+    "skillGapSummary",
+    "stages",
+    "milestones",
+    "resourceIds",
+    "portfolioCapstone",
+    "totalEstimatedWeeks",
+    "totalEstimatedHours",
+    "progressSummary",
+  ];
+  const actualKeys = Object.keys(payload);
+  const missingKeys = expectedBaseKeys.filter((k) => !(k in payload));
+  const extraKeys = actualKeys.filter((k) => !expectedBaseKeys.includes(k));
+  push(
+    "exact 18 document keys (16 payload + createdAt/updatedAt)",
+    missingKeys.length === 0 && extraKeys.length === 0,
+    missingKeys.length || extraKeys.length
+      ? `missing=[${missingKeys.join(",")}] extra=[${extraKeys.join(",")}]`
+      : undefined
+  );
+
+  push(
+    "careerId / careerTitle / title / modelUsed lengths",
+    typeof payload.careerId === "string" &&
+      payload.careerId.length >= 1 &&
+      payload.careerId.length <= 80 &&
+      typeof payload.careerTitle === "string" &&
+      payload.careerTitle.length >= 1 &&
+      payload.careerTitle.length <= 120 &&
+      typeof payload.title === "string" &&
+      payload.title.length >= 1 &&
+      payload.title.length <= 180 &&
+      typeof payload.modelUsed === "string" &&
+      payload.modelUsed.length >= 1 &&
+      payload.modelUsed.length <= 80
+  );
+  push(
+    "generationMode enum",
+    payload.generationMode === "gemini" || payload.generationMode === "deterministic"
+  );
+
+  const prefs = payload.preferences;
+  const prefsAllowedKeys = [
+    "learningLevel",
+    "weeklyHours",
+    "targetWeeks",
+    "learningPreference",
+    "preferredCareerId",
+  ];
+  const prefsKeys = Object.keys(prefs);
+  push(
+    "isValidLearningPreferences",
+    (prefs.learningLevel === "Beginner" ||
+      prefs.learningLevel === "Intermediate" ||
+      prefs.learningLevel === "Advanced") &&
+      typeof prefs.weeklyHours === "number" &&
+      prefs.weeklyHours >= 1 &&
+      prefs.weeklyHours <= 80 &&
+      typeof prefs.targetWeeks === "number" &&
+      prefs.targetWeeks >= 2 &&
+      prefs.targetWeeks <= 52 &&
+      (prefs.learningPreference === "documentation" ||
+        prefs.learningPreference === "video" ||
+        prefs.learningPreference === "hands_on" ||
+        prefs.learningPreference === "mixed") &&
+      prefsKeys.every((k) => prefsAllowedKeys.includes(k)) &&
+      (!("preferredCareerId" in prefs) ||
+        (typeof prefs.preferredCareerId === "string" && prefs.preferredCareerId.length <= 80))
+  );
+
+  const gap = payload.skillGapSummary;
+  push(
+    "isValidRoadmapSkillGapSummary",
+    isStringArrayBounded(gap.existingTechnicalSkills, 50) &&
+      isStringArrayBounded(gap.existingSoftSkills, 30) &&
+      isStringArrayBounded(gap.missingRequiredSkills, 30) &&
+      isStringArrayBounded(gap.missingOptionalSkills, 30) &&
+      (gap.compatibilityScore === null ||
+        (typeof gap.compatibilityScore === "number" &&
+          gap.compatibilityScore >= 0 &&
+          gap.compatibilityScore <= 100)) &&
+      typeof gap.dataSourcesSummary === "string" &&
+      gap.dataSourcesSummary.length <= 500
+  );
+
+  push(
+    "stages (1..6 maps) & milestones (1..30 maps) & resourceIds (<=30 strings)",
+    Array.isArray(payload.stages) &&
+      payload.stages.length >= 1 &&
+      payload.stages.length <= 6 &&
+      typeof payload.stages[0] === "object" &&
+      payload.stages[0] !== null &&
+      Array.isArray(payload.milestones) &&
+      payload.milestones.length >= 1 &&
+      payload.milestones.length <= 30 &&
+      typeof payload.milestones[0] === "object" &&
+      payload.milestones[0] !== null &&
+      isStringArrayBounded(payload.resourceIds, 30)
+  );
+
+  const cap = payload.portfolioCapstone;
+  push(
+    "isValidRoadmapCapstone",
+    typeof cap.title === "string" &&
+      cap.title.length >= 1 &&
+      cap.title.length <= 180 &&
+      typeof cap.description === "string" &&
+      cap.description.length >= 1 &&
+      cap.description.length <= 1200 &&
+      isStringArrayBounded(cap.deliverables, 10) &&
+      isStringArrayBounded(cap.evaluationCriteria, 10) &&
+      isStringArrayBounded(cap.skillsApplied, 20)
+  );
+
+  push(
+    "totalEstimatedWeeks (1..104) & totalEstimatedHours (1..2000)",
+    typeof payload.totalEstimatedWeeks === "number" &&
+      payload.totalEstimatedWeeks >= 1 &&
+      payload.totalEstimatedWeeks <= 104 &&
+      typeof payload.totalEstimatedHours === "number" &&
+      payload.totalEstimatedHours >= 1 &&
+      payload.totalEstimatedHours <= 2000
+  );
+
+  const prog = payload.progressSummary;
+  push(
+    "isValidRoadmapProgress",
+    typeof prog.totalMilestones === "number" &&
+      prog.totalMilestones >= 1 &&
+      prog.totalMilestones <= 30 &&
+      typeof prog.completedMilestones === "number" &&
+      prog.completedMilestones >= 0 &&
+      prog.completedMilestones <= prog.totalMilestones &&
+      typeof prog.inProgressMilestones === "number" &&
+      prog.inProgressMilestones >= 0 &&
+      prog.inProgressMilestones <= prog.totalMilestones &&
+      typeof prog.remainingMilestones === "number" &&
+      prog.remainingMilestones >= 0 &&
+      prog.remainingMilestones <= prog.totalMilestones &&
+      typeof prog.completionPercentage === "number" &&
+      prog.completionPercentage >= 0 &&
+      prog.completionPercentage <= 100 &&
+      isStringArrayBounded(prog.completedSkills, 50) &&
+      typeof prog.remainingHours === "number" &&
+      prog.remainingHours >= 0 &&
+      prog.remainingHours <= 2000 &&
+      typeof prog.remainingWeeks === "number" &&
+      prog.remainingWeeks >= 0 &&
+      prog.remainingWeeks <= 200
+  );
+
+  const failedChecks = checks.filter((c) => !c.passed).map((c) => c.name);
+  return {
+    valid: failedChecks.length === 0,
+    failedChecks,
+    checks,
+  };
+}
+
+export async function verifyParentStudentOwnership(
+  studentId: string,
+  payloadOwnerId: string,
+  draftInput?: CreateLearningRoadmapInput
+): Promise<ParentOwnershipDiagnostic> {
+  const authUid = auth.currentUser?.uid ?? null;
+  const emailVerified =
+    auth.currentUser != null ? Boolean(auth.currentUser.emailVerified) : null;
+  const payloadOwnerMatchesAuthUid = Boolean(authUid && payloadOwnerId === authUid);
+
+  let payloadValidation: RoadmapRulesValidationResult | undefined;
+  if (draftInput) {
+    try {
+      const built = buildLearningRoadmapWritePayload(
+        payloadOwnerId || (authUid ?? ""),
+        studentId,
+        draftInput
+      );
+      payloadValidation = validateLearningRoadmapPayload(
+        built,
+        authUid,
+        studentId,
+        emailVerified
+      );
+    } catch (err) {
+      payloadValidation = {
+        valid: false,
+        failedChecks: [err instanceof Error ? err.message : String(err)],
+        checks: [
+          {
+            name: "buildLearningRoadmapWritePayload",
+            passed: false,
+            detail: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+
+  if (!studentId || !authUid) {
+    return {
+      readable: false,
+      exists: null,
+      authUid,
+      emailVerified,
+      firebaseProjectId: FIREBASE_RUNTIME_TARGET.projectId,
+      firestoreDatabaseId: FIREBASE_RUNTIME_TARGET.firestoreDatabaseId,
+      studentOwnerMatchesAuthUid: null,
+      payloadOwnerMatchesAuthUid,
+      studentId,
+      readError: "Authenticated user or student ID is unavailable.",
+      payloadValidation,
+    };
+  }
+
+  try {
+    const snap = await getDoc(doc(db, "students", studentId));
+    if (!snap.exists()) {
+      return {
+        readable: true,
+        exists: false,
+        authUid,
+        emailVerified,
+        firebaseProjectId: FIREBASE_RUNTIME_TARGET.projectId,
+        firestoreDatabaseId: FIREBASE_RUNTIME_TARGET.firestoreDatabaseId,
+        studentOwnerMatchesAuthUid: false,
+        payloadOwnerMatchesAuthUid,
+        studentId,
+        payloadValidation,
+      };
+    }
+
+    const data = snap.data() as { ownerId?: unknown };
+    const docOwnerId = typeof data.ownerId === "string" ? data.ownerId : null;
+    return {
+      readable: true,
+      exists: true,
+      authUid,
+      emailVerified,
+      firebaseProjectId: FIREBASE_RUNTIME_TARGET.projectId,
+      firestoreDatabaseId: FIREBASE_RUNTIME_TARGET.firestoreDatabaseId,
+      studentOwnerMatchesAuthUid: docOwnerId === authUid,
+      payloadOwnerMatchesAuthUid,
+      studentId,
+      payloadValidation,
+    };
+  } catch (err) {
+    return {
+      readable: false,
+      exists: null,
+      authUid,
+      emailVerified,
+      firebaseProjectId: FIREBASE_RUNTIME_TARGET.projectId,
+      firestoreDatabaseId: FIREBASE_RUNTIME_TARGET.firestoreDatabaseId,
+      studentOwnerMatchesAuthUid: null,
+      payloadOwnerMatchesAuthUid,
+      studentId,
+      readError: err instanceof Error ? err.message : String(err),
+      payloadValidation,
+    };
+  }
+}
+
+export function buildLearningRoadmapWritePayload(
   ownerId: string,
   studentId: string,
   input: CreateLearningRoadmapInput
-): Promise<string> {
+) {
   if (!studentId) {
     throw new Error("A student profile must be selected to save a learning roadmap.");
   }
@@ -888,28 +1224,55 @@ export async function createLearningRoadmapRecord(
     ? Math.min(2000, Math.max(1, Math.round(Number(input.totalEstimatedHours))))
     : 40;
 
+  return {
+    ownerId,
+    studentId,
+    careerId: clampString(input.careerId, 80) || "custom-career",
+    careerTitle: clampString(input.careerTitle, 120) || "Career Path",
+    title: clampString(input.title, 180) || "Personalized Learning Roadmap",
+    generationMode: input.generationMode === "gemini" ? ("gemini" as const) : ("deterministic" as const),
+    modelUsed: clampString(input.modelUsed, 80) || "deterministic-engine",
+    preferences: sanitizeLearningPreferences(input.preferences),
+    skillGapSummary: sanitizedSkillGapSummary,
+    stages: sanitizedStages,
+    milestones: sanitizedMilestones,
+    resourceIds: (input.resourceIds ?? [])
+      .slice(0, 30)
+      .map((s) => clampString(s, 60))
+      .filter(Boolean),
+    portfolioCapstone: sanitizedCapstone,
+    totalEstimatedWeeks,
+    totalEstimatedHours,
+    progressSummary: sanitizeProgressSummary(input.progressSummary),
+  };
+}
+
+export async function createLearningRoadmapRecord(
+  ownerId: string,
+  studentId: string,
+  input: CreateLearningRoadmapInput
+): Promise<string> {
+  const payload = buildLearningRoadmapWritePayload(ownerId, studentId, input);
   const path = `students/${studentId}/learningRoadmaps`;
   try {
-    const docRef = await addDoc(collection(db, "students", studentId, "learningRoadmaps"), {
-      ownerId,
+    if (auth.currentUser && !auth.currentUser.emailVerified) {
+      throw new Error(
+        "Google account email_verified is false; Firestore security rules require a verified email."
+      );
+    }
+    const validation = validateLearningRoadmapPayload(
+      payload,
+      auth.currentUser?.uid ?? ownerId,
       studentId,
-      careerId: clampString(input.careerId, 80) || "custom-career",
-      careerTitle: clampString(input.careerTitle, 120) || "Career Path",
-      title: clampString(input.title, 180) || "Personalized Learning Roadmap",
-      generationMode: input.generationMode === "gemini" ? "gemini" : "deterministic",
-      modelUsed: clampString(input.modelUsed, 80) || "deterministic-engine",
-      preferences: sanitizeLearningPreferences(input.preferences),
-      skillGapSummary: sanitizedSkillGapSummary,
-      stages: sanitizedStages,
-      milestones: sanitizedMilestones,
-      resourceIds: (input.resourceIds ?? [])
-        .slice(0, 30)
-        .map((s) => clampString(s, 60))
-        .filter(Boolean),
-      portfolioCapstone: sanitizedCapstone,
-      totalEstimatedWeeks,
-      totalEstimatedHours,
-      progressSummary: sanitizeProgressSummary(input.progressSummary),
+      auth.currentUser ? auth.currentUser.emailVerified : true
+    );
+    if (!validation.valid) {
+      throw new Error(
+        `Roadmap payload failed pre-flight schema validation: ${validation.failedChecks.join(", ")}`
+      );
+    }
+    const docRef = await addDoc(collection(db, "students", studentId, "learningRoadmaps"), {
+      ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

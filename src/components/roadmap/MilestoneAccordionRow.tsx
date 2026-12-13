@@ -1,10 +1,11 @@
 import {
-  CheckCircle2,
+  Check,
   ChevronDown,
   ChevronUp,
   Circle,
   Clock,
   ExternalLink,
+  Lock,
   RotateCcw,
   Save,
 } from "lucide-react";
@@ -23,6 +24,9 @@ interface MilestoneAccordionRowProps {
   milestone: RoadmapMilestone;
   expanded: boolean;
   busy: boolean;
+  unlocked?: boolean;
+  blockingPrerequisiteLabel?: string | null;
+  onJumpToPrerequisite?: () => void;
   onToggleExpand: () => void;
   onChangeStatus: (status: RoadmapMilestoneStatus) => void;
   onSaveNotes: (notes: string) => Promise<void>;
@@ -33,19 +37,25 @@ function getStatusMeta(status: RoadmapMilestoneStatus) {
     return {
       label: "Completed",
       textClass: "text-emerald-300",
-      Icon: CheckCircle2,
+      circleClass:
+        "bg-emerald-500/15 border-emerald-400/50 text-emerald-300",
+      Icon: Check,
     };
   }
   if (status === "in_progress") {
     return {
       label: "In Progress",
       textClass: "text-[#E5C158]",
+      circleClass:
+        "bg-[#D4AF37]/15 border-[#D4AF37]/50 text-[#E5C158]",
       Icon: Clock,
     };
   }
   return {
     label: "Not Started",
     textClass: "text-[#A1A1AA]",
+    circleClass:
+      "bg-white/[0.03] border-white/[0.16] text-[#71717A]",
     Icon: Circle,
   };
 }
@@ -54,6 +64,9 @@ export function MilestoneAccordionRow({
   milestone,
   expanded,
   busy,
+  unlocked = true,
+  blockingPrerequisiteLabel = null,
+  onJumpToPrerequisite,
   onToggleExpand,
   onChangeStatus,
   onSaveNotes,
@@ -67,6 +80,7 @@ export function MilestoneAccordionRow({
 
   const statusMeta = getStatusMeta(milestone.status);
   const StatusIcon = statusMeta.Icon;
+  const prerequisiteBlocked = !unlocked && milestone.status !== "completed";
 
   const resources: VerifiedLearningResource[] = milestone.resourceIds
     .map((id) => VERIFIED_RESOURCE_MAP[id])
@@ -92,7 +106,13 @@ export function MilestoneAccordionRow({
           onClick={onToggleExpand}
           className="flex items-start gap-3 text-left min-w-0 flex-1 cursor-pointer group"
         >
-          <StatusIcon className={`w-4 h-4 mt-1 shrink-0 ${statusMeta.textClass}`} />
+          <span
+            aria-label={`Milestone status: ${statusMeta.label}`}
+            className={`w-7 h-7 min-w-[1.75rem] min-h-[1.75rem] aspect-square shrink-0 flex-none mt-0.5 rounded-full border flex items-center justify-center ${statusMeta.circleClass}`}
+          >
+            <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+          </span>
+
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#A1A1AA]">
               <span className="font-mono-tabular text-[#D4AF37]">{milestone.weekLabel}</span>
@@ -100,6 +120,15 @@ export function MilestoneAccordionRow({
               <span className="font-mono-tabular">{milestone.estimatedHours} hrs</span>
               <span aria-hidden="true">·</span>
               <span className={statusMeta.textClass}>{statusMeta.label}</span>
+              {prerequisiteBlocked && blockingPrerequisiteLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>Prerequisite pending</span>
+                  </span>
+                </>
+              )}
             </div>
             <p className="text-sm font-semibold text-[#F4F4F6] group-hover:text-white leading-snug">
               {milestone.title}
@@ -110,24 +139,57 @@ export function MilestoneAccordionRow({
           </div>
         </button>
 
-        <div className="flex items-center gap-2 shrink-0 pl-7 md:pl-0">
-          {milestone.status !== "in_progress" && milestone.status !== "completed" && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0 pl-10 md:pl-0">
+          {prerequisiteBlocked && onJumpToPrerequisite && (
+            <button
+              type="button"
+              onClick={onJumpToPrerequisite}
+              title={`Complete prerequisite first: ${blockingPrerequisiteLabel ?? "earlier milestone"}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/30 text-[11px] font-medium text-amber-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Lock className="w-3 h-3 shrink-0" />
+              <span>Prerequisite Required</span>
+            </button>
+          )}
+
+          {milestone.status === "not_started" && (
+            <button
+              type="button"
+              disabled={busy || prerequisiteBlocked}
+              title={
+                prerequisiteBlocked
+                  ? `Complete prerequisite first: ${blockingPrerequisiteLabel ?? "prior milestone"}`
+                  : "Start this milestone"
+              }
+              onClick={() => onChangeStatus("in_progress")}
+              className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-[#E5C158] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              Start
+            </button>
+          )}
+
+          {milestone.status === "in_progress" && (
             <button
               type="button"
               disabled={busy}
-              onClick={() => onChangeStatus("in_progress")}
-              className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-[#E5C158] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+              onClick={() => onChangeStatus("not_started")}
+              className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F6] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
             >
-              Start
+              Pause
             </button>
           )}
 
           {milestone.status !== "completed" ? (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || prerequisiteBlocked}
+              title={
+                prerequisiteBlocked
+                  ? `Complete prerequisite first: ${blockingPrerequisiteLabel ?? "prior milestone"}`
+                  : "Mark milestone as completed"
+              }
               onClick={() => onChangeStatus("completed")}
-              className="px-3 py-1.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="px-3 py-1.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-xs font-medium text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
             >
               Mark Complete
             </button>
@@ -138,7 +200,7 @@ export function MilestoneAccordionRow({
               onClick={() => onChangeStatus("in_progress")}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F6] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
             >
-              <RotateCcw className="w-3 h-3" />
+              <RotateCcw className="w-3 h-3 shrink-0" />
               <span>Reopen</span>
             </button>
           )}
@@ -160,7 +222,25 @@ export function MilestoneAccordionRow({
       </div>
 
       {expanded && (
-        <div className="mt-4 pl-7 space-y-5 border-t border-white/[0.06] pt-4 text-xs">
+        <div className="mt-4 pl-10 space-y-5 border-t border-white/[0.06] pt-4 text-xs">
+          {prerequisiteBlocked && blockingPrerequisiteLabel && (
+            <div className="rounded-lg bg-amber-950/20 border border-amber-400/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-amber-200">
+                Complete prerequisite milestone first:{" "}
+                <span className="font-semibold text-white">{blockingPrerequisiteLabel}</span>
+              </p>
+              {onJumpToPrerequisite && (
+                <button
+                  type="button"
+                  onClick={onJumpToPrerequisite}
+                  className="text-xs font-medium text-[#A78BFA] hover:underline cursor-pointer"
+                >
+                  Open Prerequisite
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="space-y-2">
               <p className="font-semibold text-[#F4F4F6]">Learning Objective</p>
@@ -280,9 +360,10 @@ export function MilestoneAccordionRow({
               rows={2}
               maxLength={1000}
               value={noteDraft}
+              disabled={busy || savingNotes}
               onChange={(e) => setNoteDraft(e.target.value)}
               placeholder="Record exercise takeaways, GitHub repo links, blockers, or questions..."
-              className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3 py-2 text-xs text-[#F4F4F6] placeholder-[#52525B] focus:outline-none focus:border-[#7C3AED]"
+              className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3 py-2 text-xs text-[#F4F4F6] placeholder-[#52525B] focus:outline-none focus:border-[#7C3AED] disabled:opacity-50"
             />
           </div>
         </div>

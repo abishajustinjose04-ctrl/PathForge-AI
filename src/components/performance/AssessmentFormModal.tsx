@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Users, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { VALIDATION_LIMITS } from "../../config/navigation";
 import { evaluateAcademicPerformance } from "../../lib/performanceCalculator";
@@ -8,6 +8,7 @@ import type {
   StudentAssessmentInput,
   StudentProfile,
 } from "../../types/domain";
+import { CustomSelect } from "../ui/CustomSelect";
 import { ErrorState } from "../ui/ErrorState";
 import { RiskBadge } from "./RiskBadge";
 
@@ -255,21 +256,31 @@ export function AssessmentFormModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#A1A1AA] mb-1.5">
+              <label
+                id="assessment-student-label"
+                htmlFor="assessment-student-select"
+                className="block text-xs font-medium text-[#A1A1AA] mb-1.5"
+              >
                 Student *
               </label>
-              <select
+              <CustomSelect
+                id="assessment-student-select"
+                labelledBy="assessment-student-label"
                 value={studentId}
                 disabled={mode === "edit"}
-                onChange={(e) => setStudentId(e.target.value)}
-                className="w-full bg-[#0E0E12] border border-white/[0.1] disabled:opacity-60 rounded-lg px-3.5 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-              >
-                {students.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.fullName}
-                  </option>
-                ))}
-              </select>
+                searchable={students.length >= 6}
+                searchPlaceholder="Search students..."
+                leadingIcon={Users}
+                hasError={!studentId && Boolean(formError)}
+                options={students.map((s) => ({
+                  value: s.id,
+                  label: s.fullName,
+                  description: `${s.academicLevel}${s.majorOrTrack ? ` · ${s.majorOrTrack}` : ""}`,
+                  badge: s.status === "archived" ? "Archived" : undefined,
+                  keywords: [s.academicLevel, s.majorOrTrack ?? ""],
+                }))}
+                onChange={(nextId) => setStudentId(nextId)}
+              />
             </div>
 
             <div>

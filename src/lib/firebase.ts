@@ -6,6 +6,11 @@ import { type FirestoreErrorInfo, OperationType } from "../types/firebase";
 
 const app = initializeApp(firebaseConfig);
 
+export const FIREBASE_RUNTIME_TARGET = {
+  projectId: firebaseConfig.projectId,
+  firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
+} as const;
+
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();

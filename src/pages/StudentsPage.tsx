@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useMemo, useState, type FormEvent } from "react";
+import { CustomSelect, type CustomSelectOption } from "../components/ui/CustomSelect";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
@@ -26,6 +27,24 @@ const ACADEMIC_LEVELS: AcademicLevel[] = [
   "Graduate",
   "Bootcamp",
   "Other",
+];
+
+const ACADEMIC_LEVEL_OPTIONS: CustomSelectOption[] = ACADEMIC_LEVELS.map((level) => ({
+  value: level,
+  label: level,
+}));
+
+const STUDENT_FORM_STATUS_OPTIONS: CustomSelectOption[] = [
+  {
+    value: "active",
+    label: "Active",
+    description: "Currently enrolled or actively advised student",
+  },
+  {
+    value: "onboarding",
+    label: "Onboarding",
+    description: "Initial profile setup and baseline signal collection",
+  },
 ];
 
 type StatusFilter = "all" | StudentStatus;
@@ -478,36 +497,39 @@ export function StudentsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-[#A1A1AA] mb-1.5">
+                  <label
+                    id="student-academic-level-label"
+                    htmlFor="student-academic-level"
+                    className="block text-xs font-medium text-[#A1A1AA] mb-1.5"
+                  >
                     Academic Level *
                   </label>
-                  <select
+                  <CustomSelect
+                    id="student-academic-level"
+                    labelledBy="student-academic-level-label"
                     value={academicLevel}
-                    onChange={(e) => setAcademicLevel(e.target.value as AcademicLevel)}
-                    className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3.5 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-                  >
-                    {ACADEMIC_LEVELS.map((level) => (
-                      <option key={level} value={level}>
-                        {level}
-                      </option>
-                    ))}
-                  </select>
+                    options={ACADEMIC_LEVEL_OPTIONS}
+                    onChange={(nextLevel) => setAcademicLevel(nextLevel as AcademicLevel)}
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#A1A1AA] mb-1.5">
+                  <label
+                    id="student-status-label"
+                    htmlFor="student-status-select"
+                    className="block text-xs font-medium text-[#A1A1AA] mb-1.5"
+                  >
                     Status
                   </label>
-                  <select
+                  <CustomSelect
+                    id="student-status-select"
+                    labelledBy="student-status-label"
                     value={formStatus}
-                    onChange={(e) =>
-                      setFormStatus(e.target.value as "active" | "onboarding")
+                    options={STUDENT_FORM_STATUS_OPTIONS}
+                    onChange={(nextStatus) =>
+                      setFormStatus(nextStatus as "active" | "onboarding")
                     }
-                    className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3.5 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-                  >
-                    <option value="active">Active</option>
-                    <option value="onboarding">Onboarding</option>
-                  </select>
+                  />
                 </div>
               </div>
 

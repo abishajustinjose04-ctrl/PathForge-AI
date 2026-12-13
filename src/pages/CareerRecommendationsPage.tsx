@@ -30,6 +30,7 @@ import {
   YAxis,
 } from "recharts";
 import { CareerDetailModal } from "../components/career/CareerDetailModal";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
@@ -598,13 +599,35 @@ export function CareerRecommendationsPage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <label className="flex items-center gap-2">
-                <span className="text-xs text-[#A1A1AA] whitespace-nowrap">Switch Student:</span>
-                <select
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                <label
+                  id="career-student-select-label"
+                  htmlFor="career-student-select"
+                  className="text-xs text-[#A1A1AA] whitespace-nowrap shrink-0"
+                >
+                  Switch Student:
+                </label>
+                <CustomSelect
+                  id="career-student-select"
+                  labelledBy="career-student-select-label"
                   value={selectedStudentId ?? ""}
-                  onChange={(e) => {
-                    const nextId = e.target.value || null;
+                  options={students.map((s) => ({
+                    value: s.id,
+                    label: s.fullName,
+                    description: `${s.academicLevel}${s.majorOrTrack ? ` · ${s.majorOrTrack}` : ""}`,
+                    badge: s.status === "archived" ? "Archived" : undefined,
+                    keywords: [s.academicLevel, s.majorOrTrack ?? "", s.targetGoal ?? ""],
+                  }))}
+                  searchable={students.length >= 6}
+                  searchPlaceholder="Search students..."
+                  size="sm"
+                  align="right"
+                  leadingIcon={Users}
+                  className="w-full sm:w-[230px]"
+                  panelClassName="sm:w-[290px]"
+                  onChange={(nextValue) => {
+                    const nextId = nextValue || null;
                     setSelectedStudentId(nextId);
                     const nextStudent = students.find((s) => s.id === nextId);
                     if (nextStudent) {
@@ -615,15 +638,8 @@ export function CareerRecommendationsPage() {
                       );
                     }
                   }}
-                  className="bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3 py-1.5 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED] max-w-[240px]"
-                >
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.fullName}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
 
               <Link
                 to="/students"

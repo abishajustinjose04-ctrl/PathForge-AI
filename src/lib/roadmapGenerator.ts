@@ -65,6 +65,87 @@ export function computeRoadmapProgress(
   };
 }
 
+export interface MilestonePrerequisiteState {
+  unlocked: boolean;
+  blockingMilestoneId: string | null;
+  blockingPrerequisiteLabel: string | null;
+}
+
+export function computeMilestonePrerequisiteInfo(
+  stages: RoadmapStage[],
+  milestones: RoadmapMilestone[]
+): Record<string, MilestonePrerequisiteState> {
+  const orderedStages = [...stages].sort((a, b) => a.stageNumber - b.stageNumber);
+  const orderedMilestones: RoadmapMilestone[] = [];
+  const seenIds = new Set<string>();
+
+  for (const stage of orderedStages) {
+    for (const ms of milestones) {
+      if (ms.stageId === stage.id && !seenIds.has(ms.id)) {
+        seenIds.add(ms.id);
+        orderedMilestones.push(ms);
+      }
+    }
+  }
+  for (const ms of milestones) {
+    if (!seenIds.has(ms.id)) {
+      seenIds.add(ms.id);
+      orderedMilestones.push(ms);
+    }
+  }
+
+  const stageNumberById = new Map<string, number>();
+  for (const stage of orderedStages) {
+    stageNumberById.set(stage.id, stage.stageNumber);
+  }
+
+  const result: Record<string, MilestonePrerequisiteState> = {};
+
+  for (let i = 0; i < orderedMilestones.length; i++) {
+    const current = orderedMilestones[i];
+    const currentStageNum = stageNumberById.get(current.stageId) ?? 1;
+
+    // A milestone is unlocked once all earlier milestones in preceding stages
+    // AND the immediately preceding milestone within the same stage are completed.
+    const blockingPrev = orderedMilestones.slice(0, i).find((prev) => {
+      const prevStageNum = stageNumberById.get(prev.stageId) ?? 1;
+      if (prevStageNum < currentStageNum) {
+        return prev.status !== "completed";
+      }
+      return prev.stageId === current.stageId && prev.status !== "completed";
+    });
+
+    if (blockingPrev) {
+      result[current.id] = {
+        unlocked: false,
+        blockingMilestoneId: blockingPrev.id,
+        blockingPrerequisiteLabel: blockingPrev.title,
+      };
+    } else {
+      result[current.id] = {
+        unlocked: true,
+        blockingMilestoneId: null,
+        blockingPrerequisiteLabel: null,
+      };
+    }
+  }
+
+  return result;
+}
+
+export function getNextActionableMilestone(
+  stages: RoadmapStage[],
+  milestones: RoadmapMilestone[]
+): RoadmapMilestone | null {
+  const prereqs = computeMilestonePrerequisiteInfo(stages, milestones);
+  return (
+    milestones.find((m) => m.status === "in_progress") ??
+    milestones.find((m) => m.status === "not_started" && (prereqs[m.id]?.unlocked ?? true)) ??
+    milestones.find((m) => m.status === "not_started") ??
+    null
+  );
+}
+
 export function computeSkillGapsForCareer(params: {
   student: StudentProfile;
   career: CareerProfile;
@@ -262,10 +343,13 @@ export function buildDeterministicRoadmap(params: {
   const milestones: RoadmapMilestone[] = [];
   const collectedResourceIds = new Set<string>();
 
+  const safeWeeklyHours = Math.max(1, preferences.weeklyHours);
   for (const spec of stageSpecs) {
     const stageHours = Math.max(4, Math.round(totalBudgetHours * spec.share));
-    const stageWeeks = Math.max(1, Math.round((spec.share * preferences.targetWeeks) * 10) / 10);
-    const roundedWeeks = Math.max(1, Math.round(stageWeeks));
+    const roundedWeeks = Math.min(
+      52,
+      Math.max(1, Math.round(stageHours / safeWeeklyHours))
+    );
 
     stages.push({
       id: spec.id,
@@ -396,10 +480,21 @@ export function buildDeterministicRoadmap(params: {
     }
   }
 
+  for (const stage of stages) {
+    const stageMilestones = milestones.filter((m) => m.stageId === stage.id);
+    if (stageMilestones.length > 0) {
+      const actualStageHours = stageMilestones.reduce((acc, m) => acc + m.estimatedHours, 0);
+      stage.estimatedWeeks = Math.min(
+        52,
+        Math.max(1, Math.ceil(actualStageHours / safeWeeklyHours))
+      );
+    }
+  }
+
   const totalEstimatedHours = milestones.reduce((acc, m) => acc + m.estimatedHours, 0);
-  const totalEstimatedWeeks = Math.max(
-    1,
-    Math.ceil(totalEstimatedHours / Math.max(1, preferences.weeklyHours))
+  const totalEstimatedWeeks = Math.min(
+    104,
+    Math.max(1, Math.ceil(totalEstimatedHours / safeWeeklyHours))
   );
 
   const portfolioCapstone: RoadmapPortfolioCapstone = {

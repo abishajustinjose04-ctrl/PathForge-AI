@@ -1,9 +1,10 @@
-import { ChevronRight, Menu, UserPlus } from "lucide-react";
+import { ChevronRight, Menu, UserPlus, Users } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { NAVIGATION_ITEMS } from "../../config/navigation";
 import { useAuth } from "../../contexts/AuthContext";
 import { useNotifications } from "../../contexts/NotificationContext";
 import { useStudents } from "../../contexts/StudentsContext";
+import { CustomSelect } from "../ui/CustomSelect";
 
 interface TopBarProps {
   onOpenMobileMenu: () => void;
@@ -53,12 +54,27 @@ export function TopBar({ onOpenMobileMenu }: TopBarProps) {
       {/* Zone 2 & 3: Active Student Context & Primary Action */}
       <div className="flex items-center gap-3 shrink-0">
         {students.length > 0 && (
-          <label className="hidden md:flex items-center gap-2">
-            <span className="sr-only">Active student profile</span>
-            <select
+          <div className="hidden md:flex items-center">
+            <CustomSelect
+              id="topbar-active-student"
+              ariaLabel="Active student profile"
               value={selectedStudentId ?? ""}
-              onChange={(e) => {
-                const nextId = e.target.value || null;
+              options={students.map((student) => ({
+                value: student.id,
+                label: student.fullName,
+                description: `${student.academicLevel}${student.majorOrTrack ? ` · ${student.majorOrTrack}` : ""}`,
+                badge: student.status === "archived" ? "Archived" : undefined,
+                keywords: [student.academicLevel, student.majorOrTrack ?? "", student.targetGoal ?? ""],
+              }))}
+              searchable={students.length >= 6}
+              searchPlaceholder="Search students..."
+              size="sm"
+              align="right"
+              leadingIcon={Users}
+              className="w-[210px]"
+              panelClassName="w-[270px]"
+              onChange={(nextValue) => {
+                const nextId = nextValue || null;
                 setSelectedStudentId(nextId);
                 const chosen = students.find((s) => s.id === nextId);
                 if (chosen) {
@@ -69,15 +85,8 @@ export function TopBar({ onOpenMobileMenu }: TopBarProps) {
                   );
                 }
               }}
-              className="bg-[#15151C] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs font-medium text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED] max-w-[200px] truncate cursor-pointer"
-            >
-              {students.map((student) => (
-                <option key={student.id} value={student.id}>
-                  {student.fullName}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
         )}
 
         <Link
