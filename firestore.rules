@@ -1,0 +1,268 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'workspaceMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'workspaceMode', 'institution', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.workspaceMode in ['counselor', 'educator', 'student']
+        && (!('institution' in data) || (data.institution is string && data.institution.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['ownerId', 'fullName', 'academicLevel', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'fullName', 'email', 'academicLevel', 'majorOrTrack', 'targetGoal', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.fullName is string
+        && data.fullName.size() >= 1
+        && data.fullName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.academicLevel in ['High School', 'Undergraduate', 'Graduate', 'Bootcamp', 'Other']
+        && (!('majorOrTrack' in data) || (data.majorOrTrack is string && data.majorOrTrack.size() <= 120))
+        && (!('targetGoal' in data) || (data.targetGoal is string && data.targetGoal.size() <= 240))
+        && data.status in ['active', 'onboarding', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessment(data, studentId) {
+      return data.keys().hasAll(['ownerId', 'studentId', 'termLabel', 'subject', 'score', 'maxScore', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'studentId', 'termLabel', 'subject', 'score', 'maxScore', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.studentId is string
+        && isValidId(data.studentId)
+        && data.studentId == studentId
+        && data.termLabel is string
+        && data.termLabel.size() >= 1
+        && data.termLabel.size() <= 60
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 100
+        && data.score is number
+        && data.score >= 0
+        && data.maxScore is number
+        && data.maxScore > 0
+        && data.score <= data.maxScore
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiSession(data) {
+      return data.keys().hasAll(['ownerId', 'studentId', 'module', 'title', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'studentId', 'module', 'title', 'status', 'summary', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.studentId is string
+        && isValidId(data.studentId)
+        && data.module in ['performance', 'resume', 'career', 'roadmap', 'admission', 'interview']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.status in ['draft', 'completed', 'archived']
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 4000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Relational Master Gate Helpers ---
+    function ownsStudent(studentId) {
+      return exists(/databases/$(database)/documents/students/$(studentId))
+        && get(/databases/$(database)/documents/students/$(studentId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Collection Rules ---
+
+    // Private User Profiles (PII Isolated — no blanket reads or list)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'workspaceMode', 'institution', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Student Profiles
+    match /students/{studentId} {
+      allow get: if isValidId(studentId)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerifiedUser()
+        && isValidId(studentId)
+        && existing().ownerId == request.auth.uid
+        && isValidStudent(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          // Action 1: Update active/onboarding student details
+          (existing().status != 'archived'
+            && incoming().status in ['active', 'onboarding']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'academicLevel', 'majorOrTrack', 'targetGoal', 'status', 'updatedAt']))
+          ||
+          // Action 2: Archive student (terminal status transition)
+          (existing().status != 'archived'
+            && incoming().status == 'archived'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(studentId)
+        && existing().ownerId == request.auth.uid;
+
+      // Student Assessments Subcollection (Master Gate checks parent student ownership)
+      match /assessments/{assessmentId} {
+        allow get: if isValidId(studentId)
+          && isValidId(assessmentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(assessmentId)
+          && isValidAssessment(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(assessmentId)
+          && existing().ownerId == request.auth.uid
+          && isValidAssessment(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['termLabel', 'subject', 'score', 'maxScore', 'notes', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(assessmentId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+    }
+
+    // AI Intelligence Sessions
+    match /aiSessions/{sessionId} {
+      allow get: if isValidId(sessionId)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidAiSession(incoming())
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt)
+        && ownsStudent(incoming().studentId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(sessionId)
+        && existing().ownerId == request.auth.uid
+        && isValidAiSession(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().studentId == existing().studentId
+        && incoming().module == existing().module
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          // Action 1: Update draft or completed session content
+          (existing().status != 'archived'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'summary', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(sessionId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

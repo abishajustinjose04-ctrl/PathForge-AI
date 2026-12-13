@@ -1,0 +1,6 @@
+{
+  "name": "PathForge AI",
+  "description": "From student potential to career readiness — AI-powered education and career intelligence platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
