@@ -14,6 +14,11 @@ import {
   generateCareerExplanation,
   type CareerExplainRequest,
 } from "./server/careerExplainer.ts";
+import {
+  generatePersonalizedRoadmap,
+  RoadmapGenerateError,
+  type RoadmapGenerateRequest,
+} from "./server/roadmapGenerator.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -134,6 +139,23 @@ async function startServer() {
       const message =
         error instanceof Error ? error.message : "Failed to explain career matches.";
       console.error("Career explainer server error:", message);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  // Server-side grounded Gemini learning roadmap generation with deterministic fallback
+  app.post("/api/roadmap/generate", async (req, res) => {
+    try {
+      const payload = req.body as RoadmapGenerateRequest;
+      const result = await generatePersonalizedRoadmap(payload);
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof RoadmapGenerateError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      const message =
+        error instanceof Error ? error.message : "Failed to generate learning roadmap.";
+      console.error("Roadmap generator server error:", message);
       return res.status(500).json({ error: message });
     }
   });

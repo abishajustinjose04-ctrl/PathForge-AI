@@ -15,10 +15,12 @@ import {
   deleteStudentRecord,
   restoreStudentRecord,
   updateStudentCareerInterests,
+  updateStudentLearningPreferences,
   updateStudentRecord,
 } from "../lib/firestoreService";
 import type {
   CreateStudentInput,
+  LearningPreferences,
   StudentProfile,
   UpdateStudentInput,
 } from "../types/domain";
@@ -35,6 +37,10 @@ interface StudentsContextValue {
   addStudent: (input: CreateStudentInput) => Promise<string>;
   updateStudent: (studentId: string, input: UpdateStudentInput) => Promise<void>;
   updateCareerInterests: (studentId: string, interests: string[]) => Promise<void>;
+  updateLearningPreferences: (
+    studentId: string,
+    preferences: LearningPreferences
+  ) => Promise<void>;
   archiveStudent: (studentId: string) => Promise<void>;
   restoreStudent: (studentId: string) => Promise<void>;
   deleteStudent: (studentId: string) => Promise<void>;
@@ -134,6 +140,16 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
     [uid]
   );
 
+  const updateLearningPreferences = useCallback(
+    async (studentId: string, preferences: LearningPreferences) => {
+      if (!uid) {
+        throw new Error("Authentication required to save learning preferences.");
+      }
+      await updateStudentLearningPreferences(studentId, preferences);
+    },
+    [uid]
+  );
+
   const archiveStudent = useCallback(async (studentId: string) => {
     await archiveStudentRecord(studentId);
   }, []);
@@ -166,6 +182,7 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
       addStudent,
       updateStudent,
       updateCareerInterests,
+      updateLearningPreferences,
       archiveStudent,
       restoreStudent,
       deleteStudent,
@@ -181,6 +198,7 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
       addStudent,
       updateStudent,
       updateCareerInterests,
+      updateLearningPreferences,
       archiveStudent,
       restoreStudent,
       deleteStudent,

@@ -101,6 +101,10 @@
           "maxItems": 12,
           "description": "Selected career and technology domain interests."
         },
+        "learningPreferences": {
+          "type": "object",
+          "description": "Saved student learning level, weekly hours, duration, and learning format preferences."
+        },
         "status": {
           "type": "string",
           "enum": ["active", "onboarding", "archived"],
@@ -432,6 +436,104 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StudentLearningRoadmap": {
+      "title": "StudentLearningRoadmap",
+      "description": "Personalized learning roadmap with progressive stages, trackable milestones, verified catalogue resource IDs, capstone project, and progress metrics.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "careerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "careerTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "generationMode": {
+          "type": "string",
+          "enum": ["gemini", "deterministic"]
+        },
+        "modelUsed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "preferences": {
+          "type": "object"
+        },
+        "skillGapSummary": {
+          "type": "object"
+        },
+        "stages": {
+          "type": "array"
+        },
+        "milestones": {
+          "type": "array"
+        },
+        "resourceIds": {
+          "type": "array"
+        },
+        "portfolioCapstone": {
+          "type": "object"
+        },
+        "totalEstimatedWeeks": {
+          "type": "number"
+        },
+        "totalEstimatedHours": {
+          "type": "number"
+        },
+        "progressSummary": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentId",
+        "careerId",
+        "careerTitle",
+        "title",
+        "generationMode",
+        "modelUsed",
+        "preferences",
+        "skillGapSummary",
+        "stages",
+        "milestones",
+        "resourceIds",
+        "portfolioCapstone",
+        "totalEstimatedWeeks",
+        "totalEstimatedHours",
+        "progressSummary",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -454,6 +556,10 @@
     "/students/{studentId}/careerRecommendations/{recommendationId}": {
       "schema": { "$ref": "#/entities/StudentCareerRecommendation" },
       "description": "Saved career compatibility recommendation snapshots scoped under a student document."
+    },
+    "/students/{studentId}/learningRoadmaps/{roadmapId}": {
+      "schema": { "$ref": "#/entities/StudentLearningRoadmap" },
+      "description": "Saved personalized learning roadmaps and interactive progress states scoped under a student document."
     },
     "/aiSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/AiSession" },

@@ -7,6 +7,7 @@ import { ToastContainer } from "./components/ui/ToastContainer";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { AssessmentsProvider } from "./contexts/AssessmentsContext";
 import { CareerRecommendationsProvider } from "./contexts/CareerRecommendationsContext";
+import { LearningRoadmapsProvider } from "./contexts/LearningRoadmapsContext";
 import { NotificationProvider } from "./contexts/NotificationContext";
 import { ResumeAnalysesProvider } from "./contexts/ResumeAnalysesContext";
 import { StudentsProvider } from "./contexts/StudentsContext";
@@ -68,10 +69,12 @@ export default function App() {
             <AssessmentsProvider>
               <ResumeAnalysesProvider>
                 <CareerRecommendationsProvider>
-                  <BrowserRouter>
-                    <AppRoutes />
-                  </BrowserRouter>
-                  <ToastContainer />
+                  <LearningRoadmapsProvider>
+                    <BrowserRouter>
+                      <AppRoutes />
+                    </BrowserRouter>
+                    <ToastContainer />
+                  </LearningRoadmapsProvider>
                 </CareerRecommendationsProvider>
               </ResumeAnalysesProvider>
             </AssessmentsProvider>

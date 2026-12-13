@@ -56,9 +56,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLearningPreferences(prefs) {
+      return prefs is map
+        && prefs.keys().hasAll(['learningLevel', 'weeklyHours', 'targetWeeks', 'learningPreference'])
+        && prefs.keys().hasOnly(['learningLevel', 'weeklyHours', 'targetWeeks', 'learningPreference', 'preferredCareerId'])
+        && prefs.learningLevel in ['Beginner', 'Intermediate', 'Advanced']
+        && prefs.weeklyHours is number && prefs.weeklyHours >= 1 && prefs.weeklyHours <= 80
+        && prefs.targetWeeks is number && prefs.targetWeeks >= 2 && prefs.targetWeeks <= 52
+        && prefs.learningPreference in ['documentation', 'video', 'hands_on', 'mixed']
+        && (!('preferredCareerId' in prefs) || (prefs.preferredCareerId is string && prefs.preferredCareerId.size() <= 80));
+    }
+
     function isValidStudent(data) {
       return data.keys().hasAll(['ownerId', 'fullName', 'academicLevel', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'fullName', 'email', 'academicLevel', 'majorOrTrack', 'targetGoal', 'careerInterests', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'fullName', 'email', 'academicLevel', 'majorOrTrack', 'targetGoal', 'careerInterests', 'learningPreferences', 'status', 'createdAt', 'updatedAt'])
         && data.ownerId is string
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -70,6 +81,7 @@ service cloud.firestore {
         && (!('majorOrTrack' in data) || (data.majorOrTrack is string && data.majorOrTrack.size() <= 120))
         && (!('targetGoal' in data) || (data.targetGoal is string && data.targetGoal.size() <= 240))
         && (!('careerInterests' in data) || (data.careerInterests is list && data.careerInterests.size() <= 12 && (data.careerInterests.size() == 0 || data.careerInterests[0] is string)))
+        && (!('learningPreferences' in data) || isValidLearningPreferences(data.learningPreferences))
         && data.status in ['active', 'onboarding', 'archived']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -376,6 +388,147 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRoadmapSkillGapSummary(gap) {
+      return gap is map
+        && gap.keys().hasAll([
+          'existingTechnicalSkills',
+          'existingSoftSkills',
+          'missingRequiredSkills',
+          'missingOptionalSkills',
+          'compatibilityScore',
+          'dataSourcesSummary'
+        ])
+        && gap.keys().hasOnly([
+          'existingTechnicalSkills',
+          'existingSoftSkills',
+          'missingRequiredSkills',
+          'missingOptionalSkills',
+          'compatibilityScore',
+          'dataSourcesSummary'
+        ])
+        && gap.existingTechnicalSkills is list && gap.existingTechnicalSkills.size() <= 50
+        && (gap.existingTechnicalSkills.size() == 0 || gap.existingTechnicalSkills[0] is string)
+        && gap.existingSoftSkills is list && gap.existingSoftSkills.size() <= 30
+        && (gap.existingSoftSkills.size() == 0 || gap.existingSoftSkills[0] is string)
+        && gap.missingRequiredSkills is list && gap.missingRequiredSkills.size() <= 30
+        && (gap.missingRequiredSkills.size() == 0 || gap.missingRequiredSkills[0] is string)
+        && gap.missingOptionalSkills is list && gap.missingOptionalSkills.size() <= 30
+        && (gap.missingOptionalSkills.size() == 0 || gap.missingOptionalSkills[0] is string)
+        && (gap.compatibilityScore == null || (gap.compatibilityScore is number && gap.compatibilityScore >= 0 && gap.compatibilityScore <= 100))
+        && gap.dataSourcesSummary is string && gap.dataSourcesSummary.size() <= 500;
+    }
+
+    function isValidRoadmapCapstone(cap) {
+      return cap is map
+        && cap.keys().hasAll(['title', 'description', 'deliverables', 'evaluationCriteria', 'skillsApplied'])
+        && cap.keys().hasOnly(['title', 'description', 'deliverables', 'evaluationCriteria', 'skillsApplied'])
+        && cap.title is string && cap.title.size() >= 1 && cap.title.size() <= 180
+        && cap.description is string && cap.description.size() >= 1 && cap.description.size() <= 1200
+        && cap.deliverables is list && cap.deliverables.size() <= 10
+        && (cap.deliverables.size() == 0 || cap.deliverables[0] is string)
+        && cap.evaluationCriteria is list && cap.evaluationCriteria.size() <= 10
+        && (cap.evaluationCriteria.size() == 0 || cap.evaluationCriteria[0] is string)
+        && cap.skillsApplied is list && cap.skillsApplied.size() <= 20
+        && (cap.skillsApplied.size() == 0 || cap.skillsApplied[0] is string);
+    }
+
+    function isValidRoadmapProgress(prog) {
+      return prog is map
+        && prog.keys().hasAll([
+          'totalMilestones',
+          'completedMilestones',
+          'inProgressMilestones',
+          'remainingMilestones',
+          'completionPercentage',
+          'completedSkills',
+          'remainingHours',
+          'remainingWeeks'
+        ])
+        && prog.keys().hasOnly([
+          'totalMilestones',
+          'completedMilestones',
+          'inProgressMilestones',
+          'remainingMilestones',
+          'completionPercentage',
+          'completedSkills',
+          'remainingHours',
+          'remainingWeeks'
+        ])
+        && prog.totalMilestones is number && prog.totalMilestones >= 1 && prog.totalMilestones <= 30
+        && prog.completedMilestones is number && prog.completedMilestones >= 0 && prog.completedMilestones <= prog.totalMilestones
+        && prog.inProgressMilestones is number && prog.inProgressMilestones >= 0 && prog.inProgressMilestones <= prog.totalMilestones
+        && prog.remainingMilestones is number && prog.remainingMilestones >= 0 && prog.remainingMilestones <= prog.totalMilestones
+        && prog.completionPercentage is number && prog.completionPercentage >= 0 && prog.completionPercentage <= 100
+        && prog.completedSkills is list && prog.completedSkills.size() <= 50
+        && (prog.completedSkills.size() == 0 || prog.completedSkills[0] is string)
+        && prog.remainingHours is number && prog.remainingHours >= 0 && prog.remainingHours <= 2000
+        && prog.remainingWeeks is number && prog.remainingWeeks >= 0 && prog.remainingWeeks <= 200;
+    }
+
+    function isValidLearningRoadmap(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'careerId',
+          'careerTitle',
+          'title',
+          'generationMode',
+          'modelUsed',
+          'preferences',
+          'skillGapSummary',
+          'stages',
+          'milestones',
+          'resourceIds',
+          'portfolioCapstone',
+          'totalEstimatedWeeks',
+          'totalEstimatedHours',
+          'progressSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'careerId',
+          'careerTitle',
+          'title',
+          'generationMode',
+          'modelUsed',
+          'preferences',
+          'skillGapSummary',
+          'stages',
+          'milestones',
+          'resourceIds',
+          'portfolioCapstone',
+          'totalEstimatedWeeks',
+          'totalEstimatedHours',
+          'progressSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.careerId is string && data.careerId.size() >= 1 && data.careerId.size() <= 80
+        && data.careerTitle is string && data.careerTitle.size() >= 1 && data.careerTitle.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.generationMode in ['gemini', 'deterministic']
+        && data.modelUsed is string && data.modelUsed.size() >= 1 && data.modelUsed.size() <= 80
+        && isValidLearningPreferences(data.preferences)
+        && isValidRoadmapSkillGapSummary(data.skillGapSummary)
+        && data.stages is list && data.stages.size() >= 1 && data.stages.size() <= 6
+        && data.stages[0] is map
+        && data.milestones is list && data.milestones.size() >= 1 && data.milestones.size() <= 30
+        && data.milestones[0] is map
+        && data.resourceIds is list && data.resourceIds.size() <= 30
+        && (data.resourceIds.size() == 0 || data.resourceIds[0] is string)
+        && isValidRoadmapCapstone(data.portfolioCapstone)
+        && data.totalEstimatedWeeks is number && data.totalEstimatedWeeks >= 1 && data.totalEstimatedWeeks <= 104
+        && data.totalEstimatedHours is number && data.totalEstimatedHours >= 1 && data.totalEstimatedHours <= 2000
+        && isValidRoadmapProgress(data.progressSummary)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Relational Master Gate Helpers ---
     function ownsStudent(studentId) {
       return exists(/databases/$(database)/documents/students/$(studentId))
@@ -451,6 +604,11 @@ service cloud.firestore {
           (existing().status != 'archived'
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['careerInterests', 'updatedAt']))
+          ||
+          // Action 5: Update learning preferences without altering other profile fields
+          (existing().status != 'archived'
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['learningPreferences', 'updatedAt']))
         );
 
       allow delete: if isVerifiedUser()
@@ -575,6 +733,54 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(studentId)
           && isValidId(recommendationId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Learning Roadmaps Subcollection (Master Gate checks parent student ownership)
+      match /learningRoadmaps/{roadmapId} {
+        allow get: if isValidId(studentId)
+          && isValidId(roadmapId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(roadmapId)
+          && isValidLearningRoadmap(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(roadmapId)
+          && existing().ownerId == request.auth.uid
+          && isValidLearningRoadmap(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().careerId == existing().careerId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'milestones',
+            'preferences',
+            'progressSummary',
+            'totalEstimatedWeeks',
+            'totalEstimatedHours',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(roadmapId)
           && existing().ownerId == request.auth.uid
           && ownsStudent(studentId);
       }

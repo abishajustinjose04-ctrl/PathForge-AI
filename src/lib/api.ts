@@ -1,8 +1,71 @@
 import type {
   CareerAiExplanationPayload,
+  LearningPreferences,
   ResumeAnalyzeResponse,
+  RoadmapMilestone,
+  RoadmapPortfolioCapstone,
+  RoadmapSkillGapSummary,
+  RoadmapStage,
   ServerHealthStatus,
+  StudentProfile,
 } from "../types/domain";
+
+export interface GenerateLearningRoadmapClientPayload {
+  student: {
+    id: string;
+    fullName: string;
+    academicLevel: StudentProfile["academicLevel"];
+    majorOrTrack?: string;
+    targetGoal?: string;
+    careerInterests?: string[];
+  };
+  careerId: string;
+  preferences: LearningPreferences;
+  skillGapSummary: RoadmapSkillGapSummary;
+  latestAssessmentSummary?: {
+    assessmentDate: string;
+    studyHoursPerWeek: number;
+    academicPerformanceIndicator: number;
+    riskLevel: string;
+  } | null;
+  preferDeterministic?: boolean;
+}
+
+export interface GenerateLearningRoadmapClientResponse {
+  roadmap: {
+    title: string;
+    stages: RoadmapStage[];
+    milestones: RoadmapMilestone[];
+    resourceIds: string[];
+    portfolioCapstone: RoadmapPortfolioCapstone;
+    totalEstimatedWeeks: number;
+    totalEstimatedHours: number;
+  };
+  generationMode: "gemini" | "deterministic";
+  modelUsed: string;
+  fallbackReason?: string;
+}
+
+export async function generateLearningRoadmap(
+  payload: GenerateLearningRoadmapClientPayload
+): Promise<GenerateLearningRoadmapClientResponse> {
+  const response = await fetch("/api/roadmap/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as Partial<
+    GenerateLearningRoadmapClientResponse
+  > & { error?: string };
+
+  if (!response.ok || !data.roadmap) {
+    throw new Error(data.error || `Roadmap generation failed (${response.status})`);
+  }
+
+  return data as GenerateLearningRoadmapClientResponse;
+}
+
 
 export const MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 

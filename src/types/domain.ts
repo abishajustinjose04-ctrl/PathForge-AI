@@ -39,6 +39,7 @@ export interface StudentProfile {
   majorOrTrack?: string;
   targetGoal?: string;
   careerInterests?: string[];
+  learningPreferences?: LearningPreferences;
   status: StudentStatus;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -331,6 +332,123 @@ export interface StudentCareerRecommendation {
   topCareerId: string;
   recommendations: CareerRecommendationItem[];
   aiExplanation?: CareerAiExplanationPayload;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type LearningLevel = "Beginner" | "Intermediate" | "Advanced";
+
+export type LearningFormatPreference =
+  | "documentation"
+  | "video"
+  | "hands_on"
+  | "mixed";
+
+export interface LearningPreferences {
+  learningLevel: LearningLevel;
+  weeklyHours: number;
+  targetWeeks: number;
+  learningPreference: LearningFormatPreference;
+  preferredCareerId?: string;
+}
+
+export type LearningResourceType =
+  | "Documentation"
+  | "Interactive Course"
+  | "Tutorial"
+  | "Hands-on Guide"
+  | "Learning Path"
+  | "Reference Book";
+
+export interface VerifiedLearningResource {
+  id: string;
+  title: string;
+  provider: string;
+  skillTags: string[];
+  primarySkill: string;
+  resourceType: LearningResourceType;
+  difficultyLevel: LearningLevel;
+  url: string;
+  verifiedDomain: string;
+  rationale: string;
+}
+
+export type RoadmapMilestoneStatus = "not_started" | "in_progress" | "completed";
+
+export interface RoadmapMilestone {
+  id: string;
+  stageId: string;
+  weekLabel: string;
+  title: string;
+  objective: string;
+  skillsCovered: string[];
+  practicalExercises: string[];
+  miniProject: string;
+  completionCriteria: string;
+  prerequisites: string[];
+  estimatedHours: number;
+  resourceIds: string[];
+  status: RoadmapMilestoneStatus;
+  notes: string;
+  completedAtMs: number | null;
+}
+
+export interface RoadmapStage {
+  id: string;
+  stageNumber: number;
+  title: string;
+  focusSummary: string;
+  skillsCovered: string[];
+  estimatedWeeks: number;
+  completionCriteria: string;
+}
+
+export interface RoadmapPortfolioCapstone {
+  title: string;
+  description: string;
+  deliverables: string[];
+  evaluationCriteria: string[];
+  skillsApplied: string[];
+}
+
+export interface RoadmapSkillGapSummary {
+  existingTechnicalSkills: string[];
+  existingSoftSkills: string[];
+  missingRequiredSkills: string[];
+  missingOptionalSkills: string[];
+  compatibilityScore: number | null;
+  dataSourcesSummary: string;
+}
+
+export interface RoadmapProgressSummary {
+  totalMilestones: number;
+  completedMilestones: number;
+  inProgressMilestones: number;
+  remainingMilestones: number;
+  completionPercentage: number;
+  completedSkills: string[];
+  remainingHours: number;
+  remainingWeeks: number;
+}
+
+export interface StudentLearningRoadmap {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  careerId: string;
+  careerTitle: string;
+  title: string;
+  generationMode: "gemini" | "deterministic";
+  modelUsed: string;
+  preferences: LearningPreferences;
+  skillGapSummary: RoadmapSkillGapSummary;
+  stages: RoadmapStage[];
+  milestones: RoadmapMilestone[];
+  resourceIds: string[];
+  portfolioCapstone: RoadmapPortfolioCapstone;
+  totalEstimatedWeeks: number;
+  totalEstimatedHours: number;
+  progressSummary: RoadmapProgressSummary;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
