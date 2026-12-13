@@ -13,8 +13,14 @@ import {
   archiveStudentRecord,
   createStudentRecord,
   deleteStudentRecord,
+  restoreStudentRecord,
+  updateStudentRecord,
 } from "../lib/firestoreService";
-import type { CreateStudentInput, StudentProfile } from "../types/domain";
+import type {
+  CreateStudentInput,
+  StudentProfile,
+  UpdateStudentInput,
+} from "../types/domain";
 import { OperationType } from "../types/firebase";
 import { useAuth } from "./AuthContext";
 
@@ -26,7 +32,9 @@ interface StudentsContextValue {
   error: string | null;
   setSelectedStudentId: (id: string | null) => void;
   addStudent: (input: CreateStudentInput) => Promise<string>;
+  updateStudent: (studentId: string, input: UpdateStudentInput) => Promise<void>;
   archiveStudent: (studentId: string) => Promise<void>;
+  restoreStudent: (studentId: string) => Promise<void>;
   deleteStudent: (studentId: string) => Promise<void>;
   refreshKey: number;
   retryLoad: () => void;
@@ -104,8 +112,22 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
     [uid]
   );
 
+  const updateStudent = useCallback(
+    async (studentId: string, input: UpdateStudentInput) => {
+      if (!uid) {
+        throw new Error("Authentication required to update a student profile.");
+      }
+      await updateStudentRecord(studentId, input);
+    },
+    [uid]
+  );
+
   const archiveStudent = useCallback(async (studentId: string) => {
     await archiveStudentRecord(studentId);
+  }, []);
+
+  const restoreStudent = useCallback(async (studentId: string) => {
+    await restoreStudentRecord(studentId);
   }, []);
 
   const deleteStudent = useCallback(async (studentId: string) => {
@@ -130,7 +152,9 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
       error,
       setSelectedStudentId,
       addStudent,
+      updateStudent,
       archiveStudent,
+      restoreStudent,
       deleteStudent,
       refreshKey,
       retryLoad,
@@ -142,7 +166,9 @@ export function StudentsProvider({ children }: { children: ReactNode }) {
       loading,
       error,
       addStudent,
+      updateStudent,
       archiveStudent,
+      restoreStudent,
       deleteStudent,
       refreshKey,
       retryLoad,

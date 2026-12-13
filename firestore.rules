@@ -75,25 +75,70 @@ service cloud.firestore {
     }
 
     function isValidAssessment(data, studentId) {
-      return data.keys().hasAll(['ownerId', 'studentId', 'termLabel', 'subject', 'score', 'maxScore', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'studentId', 'termLabel', 'subject', 'score', 'maxScore', 'notes', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'assessmentDate',
+          'attendancePercentage',
+          'internalMarks',
+          'internalMaxMarks',
+          'assignmentMarks',
+          'assignmentMaxMarks',
+          'studyHoursPerWeek',
+          'previousExamMarks',
+          'previousExamMaxMarks',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'assessmentDate',
+          'attendancePercentage',
+          'internalMarks',
+          'internalMaxMarks',
+          'assignmentMarks',
+          'assignmentMaxMarks',
+          'studyHoursPerWeek',
+          'previousExamMarks',
+          'previousExamMaxMarks',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.ownerId is string
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.studentId is string
         && isValidId(data.studentId)
         && data.studentId == studentId
-        && data.termLabel is string
-        && data.termLabel.size() >= 1
-        && data.termLabel.size() <= 60
-        && data.subject is string
-        && data.subject.size() >= 1
-        && data.subject.size() <= 100
-        && data.score is number
-        && data.score >= 0
-        && data.maxScore is number
-        && data.maxScore > 0
-        && data.score <= data.maxScore
+        && data.assessmentDate is string
+        && data.assessmentDate.size() == 10
+        && data.assessmentDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.attendancePercentage is number
+        && data.attendancePercentage >= 0
+        && data.attendancePercentage <= 100
+        && data.internalMaxMarks is number
+        && data.internalMaxMarks > 0
+        && data.internalMaxMarks <= 1000
+        && data.internalMarks is number
+        && data.internalMarks >= 0
+        && data.internalMarks <= data.internalMaxMarks
+        && data.assignmentMaxMarks is number
+        && data.assignmentMaxMarks > 0
+        && data.assignmentMaxMarks <= 1000
+        && data.assignmentMarks is number
+        && data.assignmentMarks >= 0
+        && data.assignmentMarks <= data.assignmentMaxMarks
+        && data.studyHoursPerWeek is number
+        && data.studyHoursPerWeek >= 0
+        && data.studyHoursPerWeek <= 168
+        && data.previousExamMaxMarks is number
+        && data.previousExamMaxMarks > 0
+        && data.previousExamMaxMarks <= 1000
+        && data.previousExamMarks is number
+        && data.previousExamMarks >= 0
+        && data.previousExamMarks <= data.previousExamMaxMarks
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -182,6 +227,11 @@ service cloud.firestore {
           (existing().status != 'archived'
             && incoming().status == 'archived'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Action 3: Restore archived student to active or onboarding
+          (existing().status == 'archived'
+            && incoming().status in ['active', 'onboarding']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
 
       allow delete: if isVerifiedUser()
@@ -219,7 +269,19 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && isValidTimestamp(incoming().updatedAt)
           && ownsStudent(studentId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['termLabel', 'subject', 'score', 'maxScore', 'notes', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'assessmentDate',
+            'attendancePercentage',
+            'internalMarks',
+            'internalMaxMarks',
+            'assignmentMarks',
+            'assignmentMaxMarks',
+            'studyHoursPerWeek',
+            'previousExamMarks',
+            'previousExamMaxMarks',
+            'notes',
+            'updatedAt'
+          ]);
 
         allow delete: if isVerifiedUser()
           && isValidId(studentId)

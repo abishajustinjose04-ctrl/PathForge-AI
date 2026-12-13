@@ -116,7 +116,7 @@
     },
     "StudentAssessment": {
       "title": "StudentAssessment",
-      "description": "Academic performance snapshot or competency record attached to a student.",
+      "description": "Academic performance assessment record attached to a student.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -131,20 +131,34 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "termLabel": {
+        "assessmentDate": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 60
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
-        "subject": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "score": {
+        "attendancePercentage": {
           "type": "number"
         },
-        "maxScore": {
+        "internalMarks": {
+          "type": "number"
+        },
+        "internalMaxMarks": {
+          "type": "number"
+        },
+        "assignmentMarks": {
+          "type": "number"
+        },
+        "assignmentMaxMarks": {
+          "type": "number"
+        },
+        "studyHoursPerWeek": {
+          "type": "number"
+        },
+        "previousExamMarks": {
+          "type": "number"
+        },
+        "previousExamMaxMarks": {
           "type": "number"
         },
         "notes": {
@@ -161,7 +175,21 @@
           "format": "date-time"
         }
       },
-      "required": ["ownerId", "studentId", "termLabel", "subject", "score", "maxScore", "createdAt", "updatedAt"]
+      "required": [
+        "ownerId",
+        "studentId",
+        "assessmentDate",
+        "attendancePercentage",
+        "internalMarks",
+        "internalMaxMarks",
+        "assignmentMarks",
+        "assignmentMaxMarks",
+        "studyHoursPerWeek",
+        "previousExamMarks",
+        "previousExamMaxMarks",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "AiSession": {
       "title": "AiSession",

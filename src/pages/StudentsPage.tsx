@@ -1,4 +1,15 @@
-import { Archive, Check, Plus, Search, Trash2, Users, X } from "lucide-react";
+import {
+  Archive,
+  Check,
+  CheckCircle2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { motion } from "motion/react";
 import { useMemo, useState, type FormEvent } from "react";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -7,7 +18,7 @@ import { LoadingState } from "../components/ui/LoadingState";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { VALIDATION_LIMITS } from "../config/navigation";
 import { useStudents } from "../contexts/StudentsContext";
-import type { AcademicLevel, StudentStatus } from "../types/domain";
+import type { AcademicLevel, StudentProfile, StudentStatus } from "../types/domain";
 
 const ACADEMIC_LEVELS: AcademicLevel[] = [
   "High School",
@@ -18,6 +29,7 @@ const ACADEMIC_LEVELS: AcademicLevel[] = [
 ];
 
 type StatusFilter = "all" | StudentStatus;
+type ModalMode = "create" | "edit";
 
 export function StudentsPage() {
   const {
@@ -27,7 +39,9 @@ export function StudentsPage() {
     loading,
     error,
     addStudent,
+    updateStudent,
     archiveStudent,
+    restoreStudent,
     deleteStudent,
     retryLoad,
   } = useStudents();
@@ -35,17 +49,20 @@ export function StudentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<ModalMode>("create");
+  const [editingStudent, setEditingStudent] = useState<StudentProfile | null>(null);
 
-  // Form state
+  // Controlled Form state
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [academicLevel, setAcademicLevel] = useState<AcademicLevel>("Undergraduate");
   const [majorOrTrack, setMajorOrTrack] = useState("");
   const [targetGoal, setTargetGoal] = useState("");
-  const [initialStatus, setInitialStatus] = useState<"active" | "onboarding">("active");
+  const [formStatus, setFormStatus] = useState<"active" | "onboarding">("active");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const filteredStudents = useMemo(() => {
@@ -62,19 +79,44 @@ export function StudentsPage() {
     });
   }, [students, searchQuery, statusFilter]);
 
-  const resetForm = () => {
+  const openCreateModal = () => {
+    setModalMode("create");
+    setEditingStudent(null);
     setFullName("");
     setEmail("");
     setAcademicLevel("Undergraduate");
     setMajorOrTrack("");
     setTargetGoal("");
-    setInitialStatus("active");
+    setFormStatus("active");
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (student: StudentProfile) => {
+    setModalMode("edit");
+    setEditingStudent(student);
+    setFullName(student.fullName);
+    setEmail(student.email ?? "");
+    setAcademicLevel(student.academicLevel);
+    setMajorOrTrack(student.majorOrTrack ?? "");
+    setTargetGoal(student.targetGoal ?? "");
+    setFormStatus(student.status === "onboarding" ? "onboarding" : "active");
+    setFormError(null);
+    setActionError(null);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    if (submitting) return;
+    setModalOpen(false);
+    setEditingStudent(null);
     setFormError(null);
   };
 
-  const handleCreateStudent = async (e: FormEvent) => {
+  const handleSubmitStudent = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSuccessMessage(null);
 
     const trimmedName = fullName.trim();
     if (!trimmedName) {
@@ -82,39 +124,78 @@ export function StudentsPage() {
       return;
     }
 
+    const trimmedEmail = email.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setFormError("Please enter a valid email address or leave the email field blank.");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await addStudent({
-        fullName: trimmedName,
-        email: email.trim() || undefined,
-        academicLevel,
-        majorOrTrack: majorOrTrack.trim() || undefined,
-        targetGoal: targetGoal.trim() || undefined,
-        status: initialStatus,
-      });
-      resetForm();
+      if (modalMode === "edit") {
+        if (!editingStudent) {
+          throw new Error("No student record selected for editing.");
+        }
+        await updateStudent(editingStudent.id, {
+          fullName: trimmedName,
+          email: trimmedEmail || undefined,
+          academicLevel,
+          majorOrTrack: majorOrTrack.trim() || undefined,
+          targetGoal: targetGoal.trim() || undefined,
+          status: formStatus,
+        });
+        setSuccessMessage(`Updated profile for ${trimmedName}.`);
+      } else {
+        await addStudent({
+          fullName: trimmedName,
+          email: trimmedEmail || undefined,
+          academicLevel,
+          majorOrTrack: majorOrTrack.trim() || undefined,
+          targetGoal: targetGoal.trim() || undefined,
+          status: formStatus,
+        });
+        setSuccessMessage(`Added ${trimmedName} to your student roster.`);
+      }
       setModalOpen(false);
+      setEditingStudent(null);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to save student record.");
+      setFormError(
+        err instanceof Error ? err.message : "Failed to save student record."
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleArchive = async (id: string) => {
+  const handleArchive = async (student: StudentProfile) => {
     setActionError(null);
+    setSuccessMessage(null);
     try {
-      await archiveStudent(id);
+      await archiveStudent(student.id);
+      setSuccessMessage(`Archived ${student.fullName}.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not archive student.");
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleRestore = async (student: StudentProfile) => {
     setActionError(null);
+    setSuccessMessage(null);
     try {
-      await deleteStudent(id);
+      await restoreStudent(student.id);
+      setSuccessMessage(`Restored ${student.fullName} to active status.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not restore student.");
+    }
+  };
+
+  const handleDelete = async (student: StudentProfile) => {
+    setActionError(null);
+    setSuccessMessage(null);
+    try {
+      await deleteStudent(student.id);
       setConfirmDeleteId(null);
+      setSuccessMessage(`Deleted ${student.fullName}.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not delete student.");
     }
@@ -130,14 +211,11 @@ export function StudentsPage() {
       <SectionHeader
         kicker="Roster & Profiles"
         title="Student Management"
-        description="Create and manage verified student profiles persisted in Cloud Firestore. Selecting a student sets the active context across all intelligence modules."
+        description="Create, edit, and manage verified student profiles persisted in Cloud Firestore. Selecting a student sets the active context across all intelligence modules."
         action={
           <button
             type="button"
-            onClick={() => {
-              resetForm();
-              setModalOpen(true);
-            }}
+            onClick={openCreateModal}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
@@ -177,6 +255,26 @@ export function StudentsPage() {
         </div>
       </div>
 
+      {successMessage && (
+        <div
+          role="status"
+          className="border border-emerald-500/25 bg-emerald-500/[0.07] rounded-xl px-5 py-3.5 flex items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-2.5 text-sm text-[#F4F4F6]">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            aria-label="Dismiss notification"
+            className="p-1 rounded text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {actionError && <ErrorState title="Action failed" message={actionError} />}
 
       {loading ? (
@@ -187,12 +285,9 @@ export function StudentsPage() {
         <EmptyState
           icon={Users}
           title="No students added yet"
-          description="Your Cloud Firestore roster is currently empty. Add a student profile to establish active workspace context and test real-time persistence."
+          description="Your Cloud Firestore roster is currently empty. Add a student profile to establish active workspace context and start recording academic assessments."
           actionLabel="Add First Student"
-          onAction={() => {
-            resetForm();
-            setModalOpen(true);
-          }}
+          onAction={openCreateModal}
         />
       ) : filteredStudents.length === 0 ? (
         <EmptyState
@@ -221,6 +316,7 @@ export function StudentsPage() {
               <tbody className="divide-y divide-white/[0.06] text-sm">
                 {filteredStudents.map((student) => {
                   const isSelected = student.id === selectedStudentId;
+                  const isArchived = student.status === "archived";
                   return (
                     <tr
                       key={student.id}
@@ -240,7 +336,7 @@ export function StudentsPage() {
                           <span className="text-[#71717A]"> · {student.majorOrTrack}</span>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 text-[#A1A1AA] max-w-[260px] truncate">
+                      <td className="py-3.5 px-4 text-[#A1A1AA] max-w-[240px] truncate">
                         {student.targetGoal || "Not specified"}
                       </td>
                       <td className="py-3.5 px-4">
@@ -271,10 +367,34 @@ export function StudentsPage() {
                             <span>{isSelected ? "Selected" : "Select"}</span>
                           </button>
 
-                          {student.status !== "archived" && (
+                          {!isArchived ? (
                             <button
                               type="button"
-                              onClick={() => void handleArchive(student.id)}
+                              onClick={() => openEditModal(student)}
+                              title="Edit student"
+                              aria-label={`Edit ${student.fullName}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#F4F4F6] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-[#A78BFA]" />
+                              <span>Edit</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleRestore(student)}
+                              title="Restore archived student to edit"
+                              aria-label={`Restore ${student.fullName}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#D4AF37] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Restore</span>
+                            </button>
+                          )}
+
+                          {!isArchived && (
+                            <button
+                              type="button"
+                              onClick={() => void handleArchive(student)}
                               title="Archive student"
                               aria-label={`Archive ${student.fullName}`}
                               className="p-1.5 rounded-md text-[#71717A] hover:text-[#D4AF37] hover:bg-white/[0.06] transition-colors cursor-pointer"
@@ -287,7 +407,7 @@ export function StudentsPage() {
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => void handleDelete(student.id)}
+                                onClick={() => void handleDelete(student)}
                                 className="px-2 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-xs font-medium cursor-pointer"
                               >
                                 Confirm
@@ -322,22 +442,29 @@ export function StudentsPage() {
         </div>
       )}
 
-      {/* Create Student Modal */}
+      {/* Create / Edit Student Modal */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="create-student-title"
+          aria-labelledby="student-modal-title"
         >
           <div className="w-full max-w-lg bg-[#15151C] border border-white/[0.1] rounded-xl p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
-              <h2 id="create-student-title" className="text-lg font-semibold text-[#F4F4F6]">
-                Add Student Profile
-              </h2>
+              <div>
+                <h2 id="student-modal-title" className="text-lg font-semibold text-[#F4F4F6]">
+                  {modalMode === "edit" ? "Edit Student Profile" : "Add Student Profile"}
+                </h2>
+                {modalMode === "edit" && editingStudent && (
+                  <p className="text-xs text-[#71717A] mt-0.5 font-mono-tabular">
+                    ID: {editingStudent.id}
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 aria-label="Close modal"
                 className="p-1.5 rounded-lg text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.06] cursor-pointer"
               >
@@ -347,7 +474,7 @@ export function StudentsPage() {
 
             {formError && <ErrorState title="Validation error" message={formError} />}
 
-            <form onSubmit={handleCreateStudent} className="space-y-4">
+            <form onSubmit={handleSubmitStudent} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-[#A1A1AA] mb-1.5">
                   Full Name *
@@ -386,9 +513,9 @@ export function StudentsPage() {
                     Status
                   </label>
                   <select
-                    value={initialStatus}
+                    value={formStatus}
                     onChange={(e) =>
-                      setInitialStatus(e.target.value as "active" | "onboarding")
+                      setFormStatus(e.target.value as "active" | "onboarding")
                     }
                     className="w-full bg-[#0E0E12] border border-white/[0.1] rounded-lg px-3.5 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
                   >
@@ -443,7 +570,8 @@ export function StudentsPage() {
               <div className="pt-2 flex items-center justify-end gap-3 border-t border-white/[0.08]">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeModal}
+                  disabled={submitting}
                   className="px-4 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] text-sm font-medium text-[#A1A1AA] transition-colors cursor-pointer"
                 >
                   Cancel
@@ -453,7 +581,11 @@ export function StudentsPage() {
                   disabled={submitting}
                   className="px-4 py-2 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer"
                 >
-                  {submitting ? "Saving..." : "Save Student"}
+                  {submitting
+                    ? "Saving..."
+                    : modalMode === "edit"
+                      ? "Save Changes"
+                      : "Save Student"}
                 </button>
               </div>
             </form>

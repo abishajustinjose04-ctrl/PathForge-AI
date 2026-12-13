@@ -4,6 +4,7 @@ import { AuthGateView } from "./components/ui/AuthGateView";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { LoadingState } from "./components/ui/LoadingState";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { AssessmentsProvider } from "./contexts/AssessmentsContext";
 import { StudentsProvider } from "./contexts/StudentsContext";
 import { AdmissionAssistantPage } from "./pages/AdmissionAssistantPage";
 import { CareerRecommendationsPage } from "./pages/CareerRecommendationsPage";
@@ -59,9 +60,11 @@ export default function App() {
     <ErrorBoundary>
       <AuthProvider>
         <StudentsProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
+          <AssessmentsProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </AssessmentsProvider>
         </StudentsProvider>
       </AuthProvider>
     </ErrorBoundary>

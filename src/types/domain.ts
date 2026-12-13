@@ -52,17 +52,51 @@ export interface CreateStudentInput {
   status?: "active" | "onboarding";
 }
 
+export interface UpdateStudentInput {
+  fullName: string;
+  email?: string;
+  academicLevel: AcademicLevel;
+  majorOrTrack?: string;
+  targetGoal?: string;
+  status: "active" | "onboarding";
+}
+
+export type RiskLevel = "Low Risk" | "Moderate Risk" | "High Risk";
+
+export interface RiskThresholds {
+  lowRiskMin: number;
+  moderateRiskMin: number;
+}
+
 export interface StudentAssessment {
   id: string;
   ownerId: string;
   studentId: string;
-  termLabel: string;
-  subject: string;
-  score: number;
-  maxScore: number;
+  assessmentDate: string;
+  attendancePercentage: number;
+  internalMarks: number;
+  internalMaxMarks: number;
+  assignmentMarks: number;
+  assignmentMaxMarks: number;
+  studyHoursPerWeek: number;
+  previousExamMarks: number;
+  previousExamMaxMarks: number;
   notes?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface StudentAssessmentInput {
+  assessmentDate: string;
+  attendancePercentage: number;
+  internalMarks: number;
+  internalMaxMarks: number;
+  assignmentMarks: number;
+  assignmentMaxMarks: number;
+  studyHoursPerWeek: number;
+  previousExamMarks: number;
+  previousExamMaxMarks: number;
+  notes?: string;
 }
 
 export interface AiSession {
