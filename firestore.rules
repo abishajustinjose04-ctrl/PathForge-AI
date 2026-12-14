@@ -706,6 +706,222 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidInterviewQuestionSet(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'title',
+          'targetRole',
+          'category',
+          'difficulty',
+          'generationMode',
+          'modelUsed',
+          'projectDescriptionUsed',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'title',
+          'targetRole',
+          'category',
+          'difficulty',
+          'generationMode',
+          'modelUsed',
+          'projectDescriptionUsed',
+          'questions',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.targetRole is string && data.targetRole.size() >= 1 && data.targetRole.size() <= 140
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
+        && data.generationMode in ['gemini', 'curated_fallback']
+        && data.modelUsed is string && data.modelUsed.size() >= 1 && data.modelUsed.size() <= 80
+        && data.projectDescriptionUsed is string && data.projectDescriptionUsed.size() <= 1200
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 10
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterviewPracticeSession(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'questionSetId',
+          'title',
+          'targetRole',
+          'category',
+          'difficulty',
+          'status',
+          'timerMinutes',
+          'questions',
+          'attempts',
+          'answeredCount',
+          'totalQuestions',
+          'evaluatedCount',
+          'averageScore',
+          'startedAtMs',
+          'completedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'questionSetId',
+          'title',
+          'targetRole',
+          'category',
+          'difficulty',
+          'status',
+          'timerMinutes',
+          'questions',
+          'attempts',
+          'answeredCount',
+          'totalQuestions',
+          'evaluatedCount',
+          'averageScore',
+          'startedAtMs',
+          'completedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.questionSetId is string && data.questionSetId.size() >= 1 && data.questionSetId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.targetRole is string && data.targetRole.size() >= 1 && data.targetRole.size() <= 140
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
+        && data.status in ['in_progress', 'completed']
+        && (data.timerMinutes == null || (data.timerMinutes is number && data.timerMinutes >= 1 && data.timerMinutes <= 120))
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 10
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.attempts is list && data.attempts.size() <= 10
+        && (data.attempts.size() == 0 || data.attempts[0] is map)
+        && data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 10
+        && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 10
+        && data.evaluatedCount is number && data.evaluatedCount >= 0 && data.evaluatedCount <= 10
+        && (data.averageScore == null || (data.averageScore is number && data.averageScore >= 0 && data.averageScore <= 100))
+        && data.startedAtMs is number && data.startedAtMs > 0
+        && (data.completedAtMs == null || (data.completedAtMs is number && data.completedAtMs > 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterviewEvaluation(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'sessionId',
+          'sessionType',
+          'questionId',
+          'questionText',
+          'category',
+          'difficulty',
+          'studentAnswer',
+          'evaluation',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'sessionId',
+          'sessionType',
+          'questionId',
+          'questionText',
+          'category',
+          'difficulty',
+          'studentAnswer',
+          'evaluation',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128
+        && data.sessionType in ['practice', 'mock']
+        && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 80
+        && data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 1000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
+        && data.studentAnswer is string && data.studentAnswer.size() >= 1 && data.studentAnswer.size() <= 5000
+        && data.evaluation is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMockInterview(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'title',
+          'targetRole',
+          'difficulty',
+          'interviewType',
+          'questionCount',
+          'status',
+          'questions',
+          'turns',
+          'currentQuestionIndex',
+          'generationMode',
+          'modelUsed',
+          'report',
+          'startedAtMs',
+          'completedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'title',
+          'targetRole',
+          'difficulty',
+          'interviewType',
+          'questionCount',
+          'status',
+          'questions',
+          'turns',
+          'currentQuestionIndex',
+          'generationMode',
+          'modelUsed',
+          'report',
+          'startedAtMs',
+          'completedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.targetRole is string && data.targetRole.size() >= 1 && data.targetRole.size() <= 140
+        && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
+        && data.interviewType in ['Technical', 'HR', 'Behavioral', 'Mixed']
+        && data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 8
+        && data.status in ['in_progress', 'completed', 'exited']
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 8
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.turns is list && data.turns.size() <= 30
+        && (data.turns.size() == 0 || data.turns[0] is map)
+        && data.currentQuestionIndex is number && data.currentQuestionIndex >= 0 && data.currentQuestionIndex <= 10
+        && data.generationMode in ['gemini', 'curated_fallback']
+        && data.modelUsed is string && data.modelUsed.size() >= 1 && data.modelUsed.size() <= 80
+        && (data.report == null || data.report is map)
+        && data.startedAtMs is number && data.startedAtMs > 0
+        && (data.completedAtMs == null || (data.completedAtMs is number && data.completedAtMs > 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
 
     // --- Relational Master Gate Helpers ---
     function ownsStudent(studentId) {
@@ -1128,6 +1344,162 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(studentId)
           && isValidId(assessmentId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Interview Question Sets Subcollection
+      match /interviewQuestionSets/{questionSetId} {
+        allow get: if isValidId(studentId)
+          && isValidId(questionSetId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(questionSetId)
+          && isValidInterviewQuestionSet(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(questionSetId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Interview Practice Sessions Subcollection
+      match /interviewPracticeSessions/{sessionId} {
+        allow get: if isValidId(studentId)
+          && isValidId(sessionId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(sessionId)
+          && isValidInterviewPracticeSession(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid
+          && isValidInterviewPracticeSession(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().questionSetId == existing().questionSetId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'attempts',
+            'answeredCount',
+            'evaluatedCount',
+            'averageScore',
+            'status',
+            'completedAtMs',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Interview Evaluations Subcollection
+      match /interviewEvaluations/{evaluationId} {
+        allow get: if isValidId(studentId)
+          && isValidId(evaluationId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(evaluationId)
+          && isValidInterviewEvaluation(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(evaluationId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
+      // Student Mock Interviews Subcollection
+      match /mockInterviews/{mockId} {
+        allow get: if isValidId(studentId)
+          && isValidId(mockId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(mockId)
+          && isValidMockInterview(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(mockId)
+          && existing().ownerId == request.auth.uid
+          && isValidMockInterview(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'turns',
+            'currentQuestionIndex',
+            'status',
+            'report',
+            'completedAtMs',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(mockId)
           && existing().ownerId == request.auth.uid
           && ownsStudent(studentId);
       }
