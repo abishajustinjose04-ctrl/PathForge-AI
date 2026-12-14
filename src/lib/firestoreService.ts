@@ -61,6 +61,8 @@ import type {
   StudentResumeAnalysis,
   UpdateStudentInput,
   UserProfile,
+  SkillAssessmentRecord,
+  SkillProofStatus,
 } from "../types/domain";
 import { OperationType } from "../types/firebase";
 import { auth, db, FIREBASE_RUNTIME_TARGET, handleFirestoreError } from "./firebase";
@@ -2785,5 +2787,128 @@ export async function deleteMockInterviewRecord(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function listStudentSkillAssessments(
+  ownerId: string,
+  studentId: string
+): Promise<SkillAssessmentRecord[]> {
+  const path = `students/${studentId}/skillAssessments`;
+  try {
+    const q = query(
+      collection(db, "students", studentId, "skillAssessments"),
+      where("ownerId", "==", ownerId),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as Omit<SkillAssessmentRecord, "id">),
+      }))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface CreateSkillAssessmentInput {
+  skillName: string;
+  category: string;
+  status: SkillProofStatus;
+  score?: number | null;
+  evidenceText?: string;
+  verificationNotes?: string;
+}
+
+export async function createSkillAssessmentRecord(
+  ownerId: string,
+  studentId: string,
+  input: CreateSkillAssessmentInput
+): Promise<string> {
+  if (!studentId) {
+    throw new Error("A student profile must be selected.");
+  }
+  const skillName = clampString(input.skillName, 120);
+  if (!skillName) {
+    throw new Error("Skill name is required.");
+  }
+  const category = clampString(input.category, 80) || "Technical Skill";
+  const evidenceText = clampString(input.evidenceText, 2000);
+  const verificationNotes = clampString(input.verificationNotes, 1000);
+  const score =
+    typeof input.score === "number" && Number.isFinite(input.score)
+      ? Math.min(100, Math.max(0, input.score))
+      : null;
+  const verifiedDateMs = input.status === "verified" ? Date.now() : null;
+
+  const path = `students/${studentId}/skillAssessments`;
+  try {
+    const docRef = await addDoc(collection(db, "students", studentId, "skillAssessments"), {
+      ownerId,
+      studentId,
+      skillName,
+      category,
+      status: input.status,
+      score,
+      evidenceText,
+      verificationNotes,
+      verifiedDateMs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSkillAssessmentRecord(
+  studentId: string,
+  assessmentId: string,
+  input: {
+    status: SkillProofStatus;
+    score?: number | null;
+    evidenceText?: string;
+    verificationNotes?: string;
+  }
+): Promise<void> {
+  if (!studentId || !assessmentId) {
+    throw new Error("Student ID and assessment ID are required.");
+  }
+  const evidenceText = clampString(input.evidenceText, 2000);
+  const verificationNotes = clampString(input.verificationNotes, 1000);
+  const score =
+    typeof input.score === "number" && Number.isFinite(input.score)
+      ? Math.min(100, Math.max(0, input.score))
+      : null;
+  const verifiedDateMs = input.status === "verified" ? Date.now() : null;
+
+  const path = `students/${studentId}/skillAssessments/${assessmentId}`;
+  try {
+    await updateDoc(doc(db, "students", studentId, "skillAssessments", assessmentId), {
+      status: input.status,
+      score,
+      evidenceText,
+      verificationNotes,
+      verifiedDateMs,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSkillAssessmentRecord(
+  studentId: string,
+  assessmentId: string
+): Promise<void> {
+  const path = `students/${studentId}/skillAssessments/${assessmentId}`;
+  try {
+    await deleteDoc(doc(db, "students", studentId, "skillAssessments", assessmentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 

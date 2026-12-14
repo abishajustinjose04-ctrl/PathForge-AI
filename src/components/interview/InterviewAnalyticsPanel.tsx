@@ -344,11 +344,11 @@ export function InterviewAnalyticsPanel({
                       <ExternalLink className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
                     </div>
                     <p className="text-[11px] text-[#A1A1AA] mt-1">
-                      {res.provider} · {res.level} · {res.format}
+                      {res.provider} · {res.difficultyLevel} · {res.resourceType}
                     </p>
                   </div>
                   <span className="text-[10px] text-[#D4AF37]">
-                    Covers: {res.skillsCovered.slice(0, 3).join(", ")}
+                    Covers: {res.skillTags.slice(0, 3).join(", ")}
                   </span>
                 </a>
               ))}

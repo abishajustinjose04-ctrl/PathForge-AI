@@ -666,6 +666,47 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSkillAssessment(data, studentId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'studentId',
+          'skillName',
+          'category',
+          'status',
+          'score',
+          'evidenceText',
+          'verificationNotes',
+          'verifiedDateMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'studentId',
+          'skillName',
+          'category',
+          'status',
+          'score',
+          'evidenceText',
+          'verificationNotes',
+          'verifiedDateMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId) && data.studentId == studentId
+        && data.skillName is string && data.skillName.size() >= 1 && data.skillName.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.status in ['claimed', 'verified', 'retake_required']
+        && (data.score == null || (data.score is number && data.score >= 0 && data.score <= 100))
+        && data.evidenceText is string && data.evidenceText.size() <= 2000
+        && data.verificationNotes is string && data.verificationNotes.size() <= 1000
+        && (data.verifiedDateMs == null || (data.verifiedDateMs is number && data.verifiedDateMs > 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+
     // --- Relational Master Gate Helpers ---
     function ownsStudent(studentId) {
       return exists(/databases/$(database)/documents/students/$(studentId))
@@ -1043,6 +1084,54 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid
           && ownsStudent(studentId);
       }
+
+      // Student Skill Assessments (Career Trust & Simulation Innovation)
+      match /skillAssessments/{assessmentId} {
+        allow get: if isValidId(studentId)
+          && isValidId(assessmentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(studentId)
+          && isSignedIn()
+          && ownsStudent(studentId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(assessmentId)
+          && isValidSkillAssessment(incoming(), studentId)
+          && isValidTimestamp(incoming().createdAt)
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(assessmentId)
+          && existing().ownerId == request.auth.uid
+          && isValidSkillAssessment(incoming(), studentId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
+          && isValidTimestamp(incoming().updatedAt)
+          && ownsStudent(studentId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'score',
+            'evidenceText',
+            'verificationNotes',
+            'verifiedDateMs',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(studentId)
+          && isValidId(assessmentId)
+          && existing().ownerId == request.auth.uid
+          && ownsStudent(studentId);
+      }
+
     }
 
     // AI Intelligence Sessions

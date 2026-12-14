@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   LineChart,
   MessageSquareCode,
+  ShieldCheck,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -83,6 +84,14 @@ export const NAVIGATION_ITEMS: NavItem[] = [
     icon: MessageSquareCode,
     sectionGroup: "Intelligence",
     description: "Prepare for technical and behavioral interviews with structured feedback.",
+  },
+  {
+    id: "career-trust",
+    label: "Career Trust & Simulation",
+    path: "/career-trust",
+    icon: ShieldCheck,
+    sectionGroup: "Intelligence",
+    description: "Verify skill proof passports and run real-time What-If career simulations.",
   },
 ];
 

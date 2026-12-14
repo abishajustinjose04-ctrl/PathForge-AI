@@ -22,6 +22,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       <nav aria-label={heading} className="space-y-0.5">
         {items.map((item) => {
           const Icon = item.icon;
+          const isCareerTrust = item.id === "career-trust";
           return (
             <NavLink
               key={item.id}
@@ -29,21 +30,32 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
               end={item.path === "/"}
               onClick={onCloseMobile}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                  isActive
-                    ? "bg-[#7C3AED]/15 text-[#F4F4F6] border border-[#7C3AED]/30"
-                    : "text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.04] border border-transparent"
+                `flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                  isCareerTrust
+                    ? isActive
+                      ? "bg-[#D4AF37]/20 text-[#F4F4F6] border border-[#D4AF37] shadow-[0_0_15px_rgba(212,175,55,0.2)]"
+                      : "bg-[#D4AF37]/10 text-[#E5C158] border border-[#D4AF37]/50 hover:bg-[#D4AF37]/15 shadow-[0_0_10px_rgba(212,175,55,0.12)]"
+                    : isActive
+                      ? "bg-[#7C3AED]/15 text-[#F4F4F6] border border-[#7C3AED]/30"
+                      : "text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.04] border border-transparent"
                 }`
               }
             >
               {({ isActive }) => (
                 <>
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? "text-[#D4AF37]" : "text-[#71717A]"
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isCareerTrust ? "text-[#D4AF37]" : isActive ? "text-[#D4AF37]" : "text-[#71717A]"
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </div>
+                  {isCareerTrust && (
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-[#D4AF37]/25 text-[#E5C158] border border-[#D4AF37]/40 shrink-0">
+                      Signature
+                    </span>
+                  )}
                 </>
               )}
             </NavLink>

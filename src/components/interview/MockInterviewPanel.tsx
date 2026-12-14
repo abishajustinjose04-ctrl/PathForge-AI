@@ -171,7 +171,7 @@ export function MockInterviewPanel({
         skills: resumeSkills,
         projects: resumeProjects.map((p) => ({
           name: p.name,
-          description: p.description,
+          description: p.summary,
           technologies: p.technologies,
         })),
       });

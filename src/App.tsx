@@ -1,8 +1,10 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppShell } from "./components/layout/AppShell";
 import { AuthGateView } from "./components/ui/AuthGateView";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { LoadingState } from "./components/ui/LoadingState";
+import { SmokeCursor } from "./components/ui/SmokeCursor";
 import { ToastContainer } from "./components/ui/ToastContainer";
 import { AdmissionAssistantProvider } from "./contexts/AdmissionAssistantContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
@@ -15,12 +17,21 @@ import { ResumeAnalysesProvider } from "./contexts/ResumeAnalysesContext";
 import { StudentsProvider } from "./contexts/StudentsContext";
 import { AdmissionAssistantPage } from "./pages/AdmissionAssistantPage";
 import { CareerRecommendationsPage } from "./pages/CareerRecommendationsPage";
+import { CareerTrustPage } from "./pages/CareerTrustPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { InterviewCoachPage } from "./pages/InterviewCoachPage";
 import { LearningRoadmapPage } from "./pages/LearningRoadmapPage";
 import { PerformancePage } from "./pages/PerformancePage";
 import { ResumeAnalyzerPage } from "./pages/ResumeAnalyzerPage";
 import { StudentsPage } from "./pages/StudentsPage";
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname]);
+  return null;
+}
 
 function AppRoutes() {
   const { authReady, user } = useAuth();
@@ -53,6 +64,7 @@ function AppRoutes() {
         <Route path="/performance" element={<PerformancePage />} />
         <Route path="/resume" element={<ResumeAnalyzerPage />} />
         <Route path="/career" element={<CareerRecommendationsPage />} />
+        <Route path="/career-trust" element={<CareerTrustPage />} />
         <Route path="/roadmap" element={<LearningRoadmapPage />} />
         <Route path="/admission" element={<AdmissionAssistantPage />} />
         <Route path="/interview" element={<InterviewCoachPage />} />
@@ -75,8 +87,10 @@ export default function App() {
                     <AdmissionAssistantProvider>
                       <InterviewProvider>
                         <BrowserRouter>
+                          <ScrollToTop />
                           <AppRoutes />
                         </BrowserRouter>
+                        <SmokeCursor />
                         <ToastContainer />
                       </InterviewProvider>
                     </AdmissionAssistantProvider>
@@ -90,3 +104,4 @@ export default function App() {
     </ErrorBoundary>
   );
 }
+

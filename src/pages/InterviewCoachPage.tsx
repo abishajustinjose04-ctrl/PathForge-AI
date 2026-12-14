@@ -201,10 +201,10 @@ export function InterviewCoachPage() {
       className="space-y-6"
     >
       <SectionHeader
-        kicker="Module 7 · Readiness Simulation"
+        kicker="Readiness Simulation"
         title="AI Interview Preparation Assistant"
         description="Personalized technical & behavioral question drills, adaptive mock interviews, rubric-based answer coaching, and real-data readiness tracking."
-        actions={
+        action={
           students.length > 0 ? (
             <div className="w-full sm:w-72">
               <CustomSelect
@@ -238,15 +238,8 @@ export function InterviewCoachPage() {
           icon={Users}
           title="Select or create a student profile"
           description="Interview preparation sessions, resume-grounded questions, and progress analytics are scoped to a student profile."
-          action={
-            <button
-              type="button"
-              onClick={() => navigate("/students")}
-              className="px-4 py-2 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-sm font-medium text-white cursor-pointer"
-            >
-              Go to Student Profiles
-            </button>
-          }
+          actionLabel="Go to Student Profiles"
+          onAction={() => navigate("/students")}
         />
       ) : (
         <div className="space-y-6">

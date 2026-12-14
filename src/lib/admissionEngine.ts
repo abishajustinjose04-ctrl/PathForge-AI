@@ -324,7 +324,7 @@ export function evaluateAdmissionEligibility(
   }
 
   return {
-    status: qualAlignment.aligned ? "potentially_eligible" : "criteria_unavailable",
+    status: "criteria_unavailable",
     computedPercentage: percentage,
     percentageCalculationNote: percentageNote,
     criteriaConfigured: false,
@@ -332,9 +332,7 @@ export function evaluateAdmissionEligibility(
     satisfiedCriteria,
     unmetCriteria,
     unverifiedCriteria,
-    guidanceSummary: qualAlignment.aligned
-      ? `Your academic profile (${percentage}% at ${input.qualificationLevel}) aligns structurally with ${targetTitle}, making you potentially eligible pending institutional rules. Because official institution criteria are not configured here, confirm cutoffs, subject combinations, and entrance requirements directly with the institution.`
-      : `Your current qualification (${input.qualificationLevel}) may not directly match a typical ${targetCourse?.qualificationLevel ?? "target"} entry requirement for ${targetTitle}. Verify lateral-entry or bridging rules directly with the admissions office.`,
+    guidanceSummary: `Official institutional eligibility criteria for ${targetTitle} are not configured in the workspace registry. Your academic profile (${percentage || "N/A"}% at ${input.qualificationLevel}) aligns structurally with this level, but official cutoffs, entrance exam requirements, and seat quotas must be verified directly with ${input.preferredInstitution.trim() || "the institution"}.`,
     disclaimer: ADMISSION_DISCLAIMER,
   };
 }

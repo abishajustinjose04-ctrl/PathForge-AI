@@ -842,5 +842,22 @@ export interface StudentMockInterview {
   updatedAt: Timestamp;
 }
 
+export type SkillProofStatus = "claimed" | "verified" | "retake_required";
+
+export interface SkillAssessmentRecord {
+  id: string;
+  ownerId: string;
+  studentId: string;
+  skillName: string;
+  category: string;
+  status: SkillProofStatus;
+  score: number | null;
+  evidenceText: string;
+  verificationNotes: string;
+  verifiedDateMs: number | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 
 

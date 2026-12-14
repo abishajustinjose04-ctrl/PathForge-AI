@@ -254,8 +254,8 @@ export function QuestionPracticePanel({
       `Student: ${student.fullName} (${student.academicLevel})`,
       student.majorOrTrack ? `Major/Track: ${student.majorOrTrack}` : "",
       student.targetGoal ? `Goal: ${student.targetGoal}` : "",
-      student.careerInterests.length > 0
-        ? `Interests: ${student.careerInterests.join(", ")}`
+      (student.careerInterests ?? []).length > 0
+        ? `Interests: ${(student.careerInterests ?? []).join(", ")}`
         : "",
       latestCareerRec?.recommendations[0]
         ? `Top Career Match: ${latestCareerRec.recommendations[0].title} (${latestCareerRec.recommendations[0].compatibilityScore}%)`
@@ -299,7 +299,7 @@ export function QuestionPracticePanel({
         skills: resumeSkills,
         projects: resumeProjects.map((p) => ({
           name: p.name,
-          description: p.description,
+          description: p.summary,
           technologies: p.technologies,
         })),
         customProjectDescription: customProjectDescription.trim() || undefined,
