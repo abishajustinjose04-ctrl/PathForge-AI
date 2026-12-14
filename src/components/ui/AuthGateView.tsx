@@ -1,6 +1,7 @@
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { NAVIGATION_ITEMS } from "../../config/navigation";
+import { isFirebaseConfigured } from "../../lib/firebase";
 import { ErrorState } from "./ErrorState";
 
 export function AuthGateView() {
@@ -47,12 +48,20 @@ export function AuthGateView() {
           {authError && (
             <div className="max-w-xl">
               <ErrorState
-                title="Authentication could not complete"
+                title={
+                  isFirebaseConfigured
+                    ? "Authentication could not complete"
+                    : "Firebase configuration required"
+                }
                 message={authError}
-                onRetry={() => {
-                  clearAuthError();
-                  void signInWithGoogle();
-                }}
+                onRetry={
+                  isFirebaseConfigured
+                    ? () => {
+                        clearAuthError();
+                        void signInWithGoogle();
+                      }
+                    : undefined
+                }
               />
             </div>
           )}
@@ -60,11 +69,17 @@ export function AuthGateView() {
           <div className="pt-2 flex flex-wrap items-center gap-4">
             <button
               type="button"
-              disabled={authBusy}
+              disabled={authBusy || !isFirebaseConfigured}
               onClick={() => void signInWithGoogle()}
-              className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <span>{authBusy ? "Connecting Google Account..." : "Sign in with Google"}</span>
+              <span>
+                {!isFirebaseConfigured
+                  ? "Configure Firebase in .env"
+                  : authBusy
+                    ? "Connecting Google Account..."
+                    : "Sign in with Google"}
+              </span>
               <ArrowRight className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2 text-xs text-[#71717A]">
@@ -76,7 +91,7 @@ export function AuthGateView() {
 
         <div className="lg:col-span-5 bg-[#15151C] border border-white/[0.08] rounded-xl p-6">
           <h2 className="text-sm font-semibold text-[#F4F4F6] pb-3 border-b border-white/[0.06]">
-            Eight Integrated Modules
+            Nine Integrated Modules
           </h2>
           <ul className="divide-y divide-white/[0.06]">
             {NAVIGATION_ITEMS.map((item, idx) => {

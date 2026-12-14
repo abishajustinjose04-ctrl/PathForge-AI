@@ -73,6 +73,20 @@ function formatClaimDate(ms: number): string {
   });
 }
 
+function sanitizeHttpUrl(raw?: string): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    // Invalid URL
+  }
+  return undefined;
+}
+
 export function CareerTrustPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -148,10 +162,17 @@ export function CareerTrustPage() {
   };
 
   useEffect(() => {
-    if (selectedStudent?.careerInterests) {
-      setSimulatedInterests(selectedStudent.careerInterests);
-    }
-  }, [selectedStudent]);
+    setSimulatedSkills([]);
+    setSimulatedAcademicScore(85);
+    setSimulatedInterests(selectedStudent?.careerInterests ?? []);
+    setShowClaimModal(false);
+    setNewSkillName("");
+    setNewCategory("Frontend Development");
+    setNewStatus("Claimed");
+    setNewGithubUrl("");
+    setNewCertificateUrl("");
+    setNewEvidence("");
+  }, [selectedStudent?.id, selectedStudent?.careerInterests]);
 
   const studentOptions: CustomSelectOption[] = useMemo(
     () =>
@@ -172,14 +193,28 @@ export function CareerTrustPage() {
       return;
     }
 
+    const rawGithub = newGithubUrl.trim();
+    const safeGithub = rawGithub ? sanitizeHttpUrl(rawGithub) : undefined;
+    if (rawGithub && !safeGithub) {
+      notifyError("GitHub repository URL must start with http:// or https://.");
+      return;
+    }
+
+    const rawCert = newCertificateUrl.trim();
+    const safeCert = rawCert ? sanitizeHttpUrl(rawCert) : undefined;
+    if (rawCert && !safeCert) {
+      notifyError("Certificate URL must start with http:// or https://.");
+      return;
+    }
+
     const claim: SkillPassportClaim = {
       id: `claim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       studentId: selectedStudent.id,
       skillName: newSkillName.trim(),
       category: newCategory.trim() || "Technical Skill",
       status: newStatus,
-      githubRepoUrl: newGithubUrl.trim() || undefined,
-      certificateUrl: newCertificateUrl.trim() || undefined,
+      githubRepoUrl: safeGithub,
+      certificateUrl: safeCert,
       evidenceText: newEvidence.trim() || undefined,
       claimedDateMs: Date.now(),
     };
@@ -456,9 +491,9 @@ export function CareerTrustPage() {
                         )}
 
                         <div className="flex flex-wrap items-center gap-3 text-xs">
-                          {item.githubRepoUrl && (
+                          {sanitizeHttpUrl(item.githubRepoUrl) && (
                             <a
-                              href={item.githubRepoUrl}
+                              href={sanitizeHttpUrl(item.githubRepoUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0E0E12] border border-white/[0.08] font-medium text-[#A78BFA] hover:text-[#C4B5FD] hover:border-white/[0.15] transition-colors"
@@ -468,9 +503,9 @@ export function CareerTrustPage() {
                               <ExternalLink className="w-3 h-3" />
                             </a>
                           )}
-                          {item.certificateUrl && (
+                          {sanitizeHttpUrl(item.certificateUrl) && (
                             <a
-                              href={item.certificateUrl}
+                              href={sanitizeHttpUrl(item.certificateUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0E0E12] border border-white/[0.08] font-medium text-[#D4AF37] hover:text-[#E5C158] hover:border-white/[0.15] transition-colors"

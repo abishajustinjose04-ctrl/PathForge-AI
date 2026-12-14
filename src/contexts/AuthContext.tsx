@@ -13,7 +13,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { auth, googleProvider } from "../lib/firebase";
+import {
+  auth,
+  firebaseConfigError,
+  googleProvider,
+  isFirebaseConfigured,
+} from "../lib/firebase";
 import { ensureUserProfile } from "../lib/firestoreService";
 import type { UserProfile } from "../types/domain";
 
@@ -33,11 +38,18 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(
+    isFirebaseConfigured ? null : firebaseConfigError
+  );
 
   useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthReady(true);
+      return;
+    }
+
     let isMounted = true;
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (!isMounted) return;
@@ -75,6 +87,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError(
+        firebaseConfigError ??
+          "Firebase is not configured. Please add VITE_FIREBASE_* environment variables."
+      );
+      return;
+    }
     setAuthBusy(true);
     setAuthError(null);
     try {
@@ -94,6 +113,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOutUser = useCallback(async () => {
+    if (!isFirebaseConfigured || !auth) {
+      setUserProfile(null);
+      return;
+    }
     setAuthBusy(true);
     setAuthError(null);
     try {

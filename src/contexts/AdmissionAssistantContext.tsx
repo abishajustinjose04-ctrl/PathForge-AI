@@ -115,6 +115,7 @@ export function AdmissionAssistantProvider({ children }: { children: ReactNode }
       setConversationsByStudent({});
       setEligibilityChecksByStudent({});
       setChecklistsByStudent({});
+      setLocalFallbackChecklists({});
       setLoading(false);
       setError(null);
       return;

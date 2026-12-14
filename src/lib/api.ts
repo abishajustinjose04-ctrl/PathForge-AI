@@ -1,3 +1,4 @@
+import { auth } from "./firebase";
 import type {
   AdmissionChatAnswerPayload,
   CareerAiExplanationPayload,
@@ -16,6 +17,23 @@ import type {
   ServerHealthStatus,
   StudentProfile,
 } from "../types/domain";
+
+async function getFirebaseAuthToken(): Promise<string> {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Please sign in with Google before calling AI features.");
+  }
+  return currentUser.getIdToken();
+}
+
+async function buildAuthorizedJsonHeaders(): Promise<Record<string, string>> {
+  const token = await getFirebaseAuthToken();
+  return {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    Authorization: `Bearer ${token}`,
+  };
+}
 
 export interface GenerateLearningRoadmapClientPayload {
   student: {
@@ -56,9 +74,10 @@ export interface GenerateLearningRoadmapClientResponse {
 export async function generateLearningRoadmap(
   payload: GenerateLearningRoadmapClientPayload
 ): Promise<GenerateLearningRoadmapClientResponse> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/roadmap/generate", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -93,9 +112,10 @@ export async function generateServerAiResponse(params: {
   prompt: string;
   systemInstruction?: string;
 }): Promise<{ text: string; model: string }> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/ai/generate", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(params),
   });
 
@@ -149,6 +169,7 @@ export async function analyzeResumeFile(params: {
     throw new Error("File exceeds the 5 MB upload limit.");
   }
 
+  const token = await getFirebaseAuthToken();
   const fileBase64 = await readFileAsBase64(file);
   const body = JSON.stringify({
     fileName: file.name,
@@ -163,6 +184,7 @@ export async function analyzeResumeFile(params: {
     xhr.open("POST", "/api/resume/analyze");
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -232,9 +254,10 @@ export interface CareerExplainClientPayload {
 export async function explainCareerRecommendations(
   payload: CareerExplainClientPayload
 ): Promise<CareerAiExplanationPayload> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/career/explain", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -268,9 +291,10 @@ export interface AdmissionAskClientPayload {
 export async function askAdmissionQuestion(
   payload: AdmissionAskClientPayload
 ): Promise<AdmissionChatAnswerPayload> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/admission/ask", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -341,9 +365,10 @@ export interface GenerateInterviewQuestionsClientResponse {
 export async function generateInterviewQuestionsApi(
   payload: GenerateInterviewQuestionsClientPayload
 ): Promise<GenerateInterviewQuestionsClientResponse> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/interview/generate-questions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -373,9 +398,10 @@ export interface EvaluateInterviewAnswerClientPayload {
 export async function evaluateInterviewAnswerApi(
   payload: EvaluateInterviewAnswerClientPayload
 ): Promise<InterviewAnswerEvaluationPayload> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/interview/evaluate-answer", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -413,9 +439,10 @@ export interface GenerateMockFollowUpClientResponse {
 export async function generateMockFollowUpApi(
   payload: GenerateMockFollowUpClientPayload
 ): Promise<GenerateMockFollowUpClientResponse> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/interview/mock-followup", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 
@@ -449,9 +476,10 @@ export interface GenerateMockReportClientPayload {
 export async function generateMockInterviewReportApi(
   payload: GenerateMockReportClientPayload
 ): Promise<MockInterviewReport> {
+  const headers = await buildAuthorizedJsonHeaders();
   const response = await fetch("/api/interview/mock-report", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 

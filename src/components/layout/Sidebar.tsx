@@ -102,7 +102,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       </div>
 
       {/* Navigation Links */}
-      <div className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
+      <div className="flex-1 overflow-y-auto sidebar-scroll px-3 py-5 space-y-6">
         {renderNavGroup("Workspace", workspaceItems)}
         {renderNavGroup("Intelligence Suite", intelligenceItems)}
       </div>

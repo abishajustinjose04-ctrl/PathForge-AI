@@ -1,6 +1,12 @@
 import { Type } from "@google/genai";
 import { findRelevantAdmissionFaqs } from "../src/lib/admissionEngine.ts";
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./gemini.ts";
+import {
+  classifyGeminiError,
+  DEFAULT_GEMINI_MODEL,
+  getGeminiClient,
+  isGeminiConfigured,
+  withGeminiTimeout,
+} from "./gemini.ts";
 
 export class AdmissionAssistantError extends Error {
   statusCode: number;
@@ -182,32 +188,22 @@ export async function generateAdmissionAnswer(
   const ai = getGeminiClient();
   let rawText = "";
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: promptParts,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        responseMimeType: "application/json",
-        responseSchema: ADMISSION_CHAT_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: promptParts,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: ADMISSION_CHAT_SCHEMA,
+        },
+      }),
+      "answering your admission question"
+    );
     rawText = (response.text ?? "").trim();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Gemini API call failed.";
-    const statusProp =
-      typeof err === "object" && err !== null && "status" in err
-        ? Number((err as { status?: unknown }).status)
-        : 0;
-    const isRateLimited =
-      statusProp === 429 ||
-      /429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(message);
-    if (isRateLimited) {
-      throw new AdmissionAssistantError(
-        `Gemini API rate limit or quota exceeded: ${message}`,
-        429
-      );
-    }
-    throw new AdmissionAssistantError(`Gemini API error: ${message}`, 502);
+    const classified = classifyGeminiError(err, "answering your admission question");
+    throw new AdmissionAssistantError(classified.message, classified.statusCode);
   }
 
   if (!rawText) {

@@ -15,7 +15,7 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ResumeAnalysisView } from "../components/resume/ResumeAnalysisView";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -60,6 +60,7 @@ function validateClientResumeFile(file: File): string | null {
 }
 
 export function ResumeAnalyzerPage() {
+  const navigate = useNavigate();
   const {
     students,
     selectedStudentId,
@@ -287,7 +288,7 @@ export function ResumeAnalyzerPage() {
           description="Create a student profile in Student Management before uploading and associating resume analyses."
           actionLabel="Go to Student Management"
           onAction={() => {
-            window.location.assign("/students");
+            navigate("/students");
           }}
         />
       ) : (

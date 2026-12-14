@@ -4,7 +4,15 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./server/gemini.ts";
+import {
+  classifyGeminiError,
+  DEFAULT_GEMINI_MODEL,
+  getGeminiClient,
+  isGeminiConfigured,
+  withGeminiTimeout,
+} from "./server/gemini.ts";
+import { requireFirebaseAuth } from "./server/authMiddleware.ts";
+import { createRateLimiter } from "./server/rateLimit.ts";
 import {
   analyzeResumeDocument,
   ResumeProcessingError,
@@ -43,6 +51,19 @@ const PORT = Number(process.env.PORT || 3000);
 
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
+
+  const aiStandardLimiter = createRateLimiter({
+    name: "ai-standard",
+    windowMs: 60_000,
+    maxRequests: 30,
+  });
+
+  const aiHeavyLimiter = createRateLimiter({
+    name: "ai-heavy",
+    windowMs: 60_000,
+    maxRequests: 12,
+  });
 
   app.use(express.json({ limit: "8mb" }));
 
@@ -75,7 +96,7 @@ async function startServer() {
   });
 
   // Server-side Gemini proxy foundation endpoint
-  app.post("/api/ai/generate", async (req, res) => {
+  app.post("/api/ai/generate", requireFirebaseAuth, aiStandardLimiter, async (req, res) => {
     try {
       if (!isGeminiConfigured()) {
         return res.status(503).json({
@@ -90,30 +111,36 @@ async function startServer() {
       if (prompt.length > 12000) {
         return res.status(400).json({ error: "Prompt exceeds maximum allowed length (12,000 characters)." });
       }
+      if (typeof systemInstruction === "string" && systemInstruction.length > 4000) {
+        return res.status(400).json({ error: "System instruction exceeds maximum allowed length (4,000 characters)." });
+      }
 
       const ai = getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: DEFAULT_GEMINI_MODEL,
-        contents: prompt.trim(),
-        config:
-          typeof systemInstruction === "string" && systemInstruction.trim().length > 0
-            ? { systemInstruction: systemInstruction.trim() }
-            : undefined,
-      });
+      const response = await withGeminiTimeout(
+        ai.models.generateContent({
+          model: DEFAULT_GEMINI_MODEL,
+          contents: prompt.trim(),
+          config:
+            typeof systemInstruction === "string" && systemInstruction.trim().length > 0
+              ? { systemInstruction: systemInstruction.trim() }
+              : undefined,
+        }),
+        "generating your AI response"
+      );
 
       return res.json({
         text: response.text ?? "",
         model: DEFAULT_GEMINI_MODEL,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to generate AI response.";
-      console.error("Server Gemini API error:", message);
-      return res.status(500).json({ error: message });
+      const classified = classifyGeminiError(error, "generating your AI response");
+      console.error("Server Gemini API error:", classified.message);
+      return res.status(classified.statusCode).json({ error: classified.message });
     }
   });
 
   // Server-side PDF/DOCX extraction and structured Gemini resume analysis
-  app.post("/api/resume/analyze", async (req, res) => {
+  app.post("/api/resume/analyze", requireFirebaseAuth, aiHeavyLimiter, async (req, res) => {
     try {
       const { fileName, mimeType, fileBase64, targetRole, studentContext } = req.body ?? {};
       if (typeof fileName !== "string" || !fileName.trim()) {
@@ -136,14 +163,13 @@ async function startServer() {
       if (error instanceof ResumeProcessingError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message = error instanceof Error ? error.message : "Failed to analyze resume.";
-      console.error("Resume analyzer server error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Resume analyzer server error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to analyze resume. Please try again." });
     }
   });
 
   // Server-side grounded Gemini explanation for deterministic career matches
-  app.post("/api/career/explain", async (req, res) => {
+  app.post("/api/career/explain", requireFirebaseAuth, aiStandardLimiter, async (req, res) => {
     try {
       const payload = req.body as CareerExplainRequest;
       const result = await generateCareerExplanation(payload);
@@ -152,15 +178,13 @@ async function startServer() {
       if (error instanceof CareerExplainerError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message =
-        error instanceof Error ? error.message : "Failed to explain career matches.";
-      console.error("Career explainer server error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Career explainer server error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to explain career matches. Please try again." });
     }
   });
 
   // Server-side grounded Gemini admission chat assistant
-  app.post("/api/admission/ask", async (req, res) => {
+  app.post("/api/admission/ask", requireFirebaseAuth, aiStandardLimiter, async (req, res) => {
     try {
       const payload = req.body as AdmissionChatRequest;
       const result = await generateAdmissionAnswer(payload ?? {});
@@ -169,15 +193,13 @@ async function startServer() {
       if (error instanceof AdmissionAssistantError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message =
-        error instanceof Error ? error.message : "Failed to answer admission question.";
-      console.error("Admission assistant server error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Admission assistant server error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to answer admission question. Please try again." });
     }
   });
 
   // Server-side grounded Gemini learning roadmap generation with deterministic fallback
-  app.post("/api/roadmap/generate", async (req, res) => {
+  app.post("/api/roadmap/generate", requireFirebaseAuth, aiHeavyLimiter, async (req, res) => {
     try {
       const payload = req.body as RoadmapGenerateRequest;
       const result = await generatePersonalizedRoadmap(payload);
@@ -186,15 +208,13 @@ async function startServer() {
       if (error instanceof RoadmapGenerateError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message =
-        error instanceof Error ? error.message : "Failed to generate learning roadmap.";
-      console.error("Roadmap generator server error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Roadmap generator server error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to generate learning roadmap. Please try again." });
     }
   });
 
   // Server-side Module 7: AI Interview Preparation Assistant endpoints
-  app.post("/api/interview/generate-questions", async (req, res) => {
+  app.post("/api/interview/generate-questions", requireFirebaseAuth, aiStandardLimiter, async (req, res) => {
     try {
       const payload = req.body as GenerateInterviewQuestionsRequest;
       const result = await generateInterviewQuestions(payload);
@@ -203,14 +223,12 @@ async function startServer() {
       if (error instanceof InterviewAssistantError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message =
-        error instanceof Error ? error.message : "Failed to generate interview questions.";
-      console.error("Interview question generator error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Interview question generator error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to generate interview questions. Please try again." });
     }
   });
 
-  app.post("/api/interview/evaluate-answer", async (req, res) => {
+  app.post("/api/interview/evaluate-answer", requireFirebaseAuth, aiStandardLimiter, async (req, res) => {
     try {
       const payload = req.body as EvaluateInterviewAnswerRequest;
       const result = await evaluateInterviewAnswer(payload);
@@ -219,14 +237,12 @@ async function startServer() {
       if (error instanceof InterviewAssistantError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message =
-        error instanceof Error ? error.message : "Failed to evaluate interview answer.";
-      console.error("Interview answer evaluation error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Interview answer evaluation error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to evaluate interview answer. Please try again." });
     }
   });
 
-  app.post("/api/interview/mock-followup", async (req, res) => {
+  app.post("/api/interview/mock-followup", requireFirebaseAuth, aiStandardLimiter, async (req, res) => {
     try {
       const payload = req.body as GenerateMockFollowUpRequest;
       const result = await generateMockFollowUp(payload);
@@ -235,14 +251,12 @@ async function startServer() {
       if (error instanceof InterviewAssistantError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message =
-        error instanceof Error ? error.message : "Failed to generate mock follow-up.";
-      console.error("Interview mock follow-up error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Interview mock follow-up error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to generate mock follow-up. Please try again." });
     }
   });
 
-  app.post("/api/interview/mock-report", async (req, res) => {
+  app.post("/api/interview/mock-report", requireFirebaseAuth, aiStandardLimiter, async (req, res) => {
     try {
       const payload = req.body as GenerateMockReportRequest;
       const result = await generateMockInterviewReport(payload);
@@ -251,10 +265,8 @@ async function startServer() {
       if (error instanceof InterviewAssistantError) {
         return res.status(error.statusCode).json({ error: error.message });
       }
-      const message =
-        error instanceof Error ? error.message : "Failed to generate mock interview report.";
-      console.error("Interview mock report error:", message);
-      return res.status(500).json({ error: message });
+      console.error("Interview mock report error:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ error: "Failed to generate mock interview report. Please try again." });
     }
   });
 

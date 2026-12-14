@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Bar,
   BarChart,
@@ -48,6 +48,7 @@ import type {
 } from "../types/domain";
 
 export function PerformancePage() {
+  const navigate = useNavigate();
   const {
     students,
     selectedStudentId,
@@ -389,7 +390,7 @@ export function PerformancePage() {
           description="Add a student profile in Student Management first before recording academic assessments and risk indicators."
           actionLabel="Go to Student Management"
           onAction={() => {
-            window.location.assign("/students");
+            navigate("/students");
           }}
         />
       ) : (

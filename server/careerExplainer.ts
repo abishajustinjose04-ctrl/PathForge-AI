@@ -1,5 +1,11 @@
 import { Type } from "@google/genai";
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./gemini.ts";
+import {
+  classifyGeminiError,
+  DEFAULT_GEMINI_MODEL,
+  getGeminiClient,
+  isGeminiConfigured,
+  withGeminiTimeout,
+} from "./gemini.ts";
 
 export class CareerExplainerError extends Error {
   statusCode: number;
@@ -170,23 +176,26 @@ export async function generateCareerExplanation(payload: CareerExplainRequest) {
   const ai = getGeminiClient();
   let rawText = "";
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: `Analyze and explain the following deterministic Career Compatibility results:\n${JSON.stringify(
-        sanitizedInput,
-        null,
-        2
-      )}`,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: CAREER_EXPLAIN_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: `Analyze and explain the following deterministic Career Compatibility results:\n${JSON.stringify(
+          sanitizedInput,
+          null,
+          2
+        )}`,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: CAREER_EXPLAIN_SCHEMA,
+        },
+      }),
+      "explaining career compatibility matches"
+    );
     rawText = (response.text ?? "").trim();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Gemini API call failed.";
-    throw new CareerExplainerError(`Gemini API error: ${message}`, 502);
+    const classified = classifyGeminiError(err, "explaining career compatibility matches");
+    throw new CareerExplainerError(classified.message, classified.statusCode);
   }
 
   if (!rawText) {

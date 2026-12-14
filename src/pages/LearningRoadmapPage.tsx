@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Bar,
   BarChart,
@@ -169,10 +169,11 @@ function parseFirestoreSaveError(err: unknown): ParsedSaveError {
   } catch {
     // Non-JSON error message
   }
-  return { message: raw || "Failed to save roadmap to Cloud Firestore." };
+  return { message: raw || "Failed to save roadmap locally." };
 }
 
 export function LearningRoadmapPage() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const {
     students,
@@ -614,7 +615,7 @@ export function LearningRoadmapPage() {
         setOwnershipDiag(diag);
       }
       notifyError(
-        `Roadmap generated, but Firestore save failed: ${parsed.message}`,
+        `Roadmap generated, but saving failed: ${parsed.message}`,
         "Save Failed"
       );
     } finally {
@@ -910,7 +911,7 @@ export function LearningRoadmapPage() {
           totalEstimatedWeeks: currentRoadmap.totalEstimatedWeeks,
           totalEstimatedHours: currentRoadmap.totalEstimatedHours,
         });
-        notifySuccess("Saved milestone study notes to Firestore.", "Notes Saved");
+        notifySuccess("Saved milestone study notes locally.", "Notes Saved");
       } catch (err) {
         latestActiveRoadmapRef.current = currentRoadmap;
         notifyError(
@@ -1160,7 +1161,7 @@ export function LearningRoadmapPage() {
           description="Create a student profile in Student Management first so PathForge AI can tailor and track their learning roadmap."
           actionLabel="Go to Student Management"
           onAction={() => {
-            window.location.assign("/students");
+            navigate("/students");
           }}
         />
       ) : (
@@ -2185,7 +2186,7 @@ export function LearningRoadmapPage() {
                   Saved Learning Roadmaps ({selectedStudent?.fullName})
                 </h2>
                 <p className="text-xs text-[#A1A1AA] mt-0.5">
-                  Persisted in Cloud Firestore with live milestone progress across sessions
+                  Persisted locally per signed-in account with live milestone progress across sessions
                 </p>
               </div>
               <span className="font-mono-tabular text-xs text-[#A1A1AA]">

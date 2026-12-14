@@ -19,7 +19,13 @@ import type {
   StudentAssessment,
   StudentProfile,
 } from "../src/types/domain.ts";
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./gemini.ts";
+import {
+  classifyGeminiError,
+  DEFAULT_GEMINI_MODEL,
+  getGeminiClient,
+  isGeminiConfigured,
+  withGeminiTimeout,
+} from "./gemini.ts";
 
 export class RoadmapGenerateError extends Error {
   statusCode: number;
@@ -452,19 +458,22 @@ export async function generatePersonalizedRoadmap(
 
   try {
     const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: `Generate a personalized 5-stage learning roadmap JSON using ONLY the supplied student profile, skill gaps, and VERIFIED_CATALOGUE resource IDs:\n${JSON.stringify(
-        promptPayload,
-        null,
-        2
-      )}`,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: ROADMAP_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: `Generate a personalized 5-stage learning roadmap JSON using ONLY the supplied student profile, skill gaps, and VERIFIED_CATALOGUE resource IDs:\n${JSON.stringify(
+          promptPayload,
+          null,
+          2
+        )}`,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: ROADMAP_SCHEMA,
+        },
+      }),
+      "generating your personalized roadmap"
+    );
 
     const rawText = (response.text ?? "").trim();
     if (!rawText) {
@@ -487,14 +496,13 @@ export async function generatePersonalizedRoadmap(
       modelUsed: DEFAULT_GEMINI_MODEL,
     };
   } catch (err) {
-    const reason =
-      err instanceof Error ? err.message : "Gemini roadmap generation unavailable.";
-    console.warn("Gemini roadmap fallback activated:", reason);
+    const classified = classifyGeminiError(err, "generating your personalized roadmap");
+    console.warn("Gemini roadmap fallback activated:", classified.message);
     return {
       roadmap: deterministicFallback,
       generationMode: "deterministic",
       modelUsed: "deterministic-fallback",
-      fallbackReason: `Gemini unavailable (${reason.slice(0, 140)}). Generated deterministic skill-gap roadmap using curated resources.`,
+      fallbackReason: `${classified.message} Generated deterministic skill-gap roadmap using curated resources.`,
     };
   }
 }

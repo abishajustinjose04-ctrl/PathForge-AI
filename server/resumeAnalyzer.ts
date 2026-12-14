@@ -1,7 +1,13 @@
 import { Type } from "@google/genai";
 import mammoth from "mammoth";
 import { extractText } from "unpdf";
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./gemini.ts";
+import {
+  classifyGeminiError,
+  DEFAULT_GEMINI_MODEL,
+  getGeminiClient,
+  isGeminiConfigured,
+  withGeminiTimeout,
+} from "./gemini.ts";
 
 export const MAX_RESUME_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 const MIN_EXTRACTED_CHARS = 60;
@@ -584,19 +590,22 @@ export async function analyzeResumeDocument(params: {
   const ai = getGeminiClient();
   let rawJsonText = "";
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: promptParts,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: RESUME_RESPONSE_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: promptParts,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: RESUME_RESPONSE_SCHEMA,
+        },
+      }),
+      "analyzing your resume"
+    );
     rawJsonText = (response.text ?? "").trim();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Gemini API call failed.";
-    throw new ResumeProcessingError(`Gemini API error: ${message}`, 502);
+    const classified = classifyGeminiError(err, "analyzing your resume");
+    throw new ResumeProcessingError(classified.message, classified.statusCode);
   }
 
   if (!rawJsonText) {

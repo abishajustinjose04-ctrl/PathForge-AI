@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Bar,
   BarChart,
@@ -78,6 +78,7 @@ function getBarColor(level: CareerMatchLevel): string {
 }
 
 export function CareerRecommendationsPage() {
+  const navigate = useNavigate();
   const {
     students,
     selectedStudentId,
@@ -578,7 +579,7 @@ export function CareerRecommendationsPage() {
           description="Create a student profile in Student Management first to compute personalized Career Compatibility Scores."
           actionLabel="Go to Student Management"
           onAction={() => {
-            window.location.assign("/students");
+            navigate("/students");
           }}
         />
       ) : (
@@ -857,7 +858,7 @@ export function CareerRecommendationsPage() {
               description="Career Compatibility Scores require at least one real student signal—upload a resume in Resume Analyzer, log an assessment in Performance Analysis, add an academic track, or save career interests above."
               actionLabel="Upload Resume in Resume Analyzer"
               onAction={() => {
-                window.location.assign("/resume");
+                navigate("/resume");
               }}
               secondaryNote="PathForge AI never invents skills, grades, or synthetic match scores when student records are missing."
             />

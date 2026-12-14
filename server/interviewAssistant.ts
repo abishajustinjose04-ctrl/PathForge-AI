@@ -13,7 +13,13 @@ import type {
   MockInterviewReport,
   MockInterviewType,
 } from "../src/types/domain.ts";
-import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from "./gemini.ts";
+import {
+  classifyGeminiError,
+  DEFAULT_GEMINI_MODEL,
+  getGeminiClient,
+  isGeminiConfigured,
+  withGeminiTimeout,
+} from "./gemini.ts";
 
 export class InterviewAssistantError extends Error {
   statusCode: number;
@@ -144,24 +150,8 @@ function mapGeminiCallError(err: unknown, actionLabel: string): never {
   if (err instanceof InterviewAssistantError) {
     throw err;
   }
-  const message = err instanceof Error ? err.message : `Gemini failed during ${actionLabel}.`;
-  const statusProp =
-    typeof err === "object" && err !== null && "status" in err
-      ? Number((err as { status?: unknown }).status)
-      : 0;
-  const isRateLimited =
-    statusProp === 429 ||
-    /429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(message);
-  if (isRateLimited) {
-    throw new InterviewAssistantError(
-      `Gemini API rate limit or quota exceeded while ${actionLabel}: ${message}`,
-      429
-    );
-  }
-  throw new InterviewAssistantError(
-    `Gemini API error while ${actionLabel}: ${message}`,
-    502
-  );
+  const classified = classifyGeminiError(err, actionLabel);
+  throw new InterviewAssistantError(classified.message, classified.statusCode);
 }
 
 function parseGeminiJson<T>(rawText: string, actionLabel: string): T {
@@ -386,15 +376,18 @@ export async function generateInterviewQuestions(
   const ai = getGeminiClient();
   let rawText = "";
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: promptParts,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: QUESTION_GEN_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: promptParts,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: QUESTION_GEN_SCHEMA,
+        },
+      }),
+      "generating interview questions"
+    );
     rawText = response.text ?? "";
   } catch (err) {
     mapGeminiCallError(err, "generating interview questions");
@@ -501,15 +494,18 @@ export async function evaluateInterviewAnswer(
   const ai = getGeminiClient();
   let rawText = "";
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: ANSWER_EVAL_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: ANSWER_EVAL_SCHEMA,
+        },
+      }),
+      "evaluating interview answer"
+    );
     rawText = response.text ?? "";
   } catch (err) {
     mapGeminiCallError(err, "evaluating interview answer");
@@ -617,15 +613,18 @@ export async function generateMockFollowUp(
   const ai = getGeminiClient();
   let rawText = "";
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: MOCK_FOLLOWUP_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: MOCK_FOLLOWUP_SCHEMA,
+        },
+      }),
+      "generating mock follow-up question"
+    );
     rawText = response.text ?? "";
   } catch (err) {
     mapGeminiCallError(err, "generating mock follow-up question");
@@ -705,15 +704,18 @@ export async function generateMockInterviewReport(
   const ai = getGeminiClient();
   let rawText = "";
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: MOCK_REPORT_SCHEMA,
-      },
-    });
+    const response = await withGeminiTimeout(
+      ai.models.generateContent({
+        model: DEFAULT_GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: MOCK_REPORT_SCHEMA,
+        },
+      }),
+      "generating mock interview report"
+    );
     rawText = response.text ?? "";
   } catch (err) {
     mapGeminiCallError(err, "generating mock interview report");
