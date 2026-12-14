@@ -1,14 +1,10 @@
 import {
-  Award,
-  CheckCircle2,
   Clock,
-  Compass,
-  FileCheck,
+  ExternalLink,
+  Github,
   Plus,
-  RefreshCw,
   ShieldCheck,
   Sliders,
-  Sparkles,
   Trash2,
   Users,
 } from "lucide-react";
@@ -20,26 +16,41 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorState } from "../components/ui/ErrorState";
 import { LoadingState } from "../components/ui/LoadingState";
 import { SectionHeader } from "../components/ui/SectionHeader";
+import { useAuth } from "../contexts/AuthContext";
 import { useNotifications } from "../contexts/NotificationContext";
 import { useStudents } from "../contexts/StudentsContext";
-import { CAREER_PROFILES } from "../data/careerProfiles";
 import { evaluateCareerCompatibility } from "../lib/careerMatcher";
-import {
-  createSkillAssessmentRecord,
-  deleteSkillAssessmentRecord,
-  listStudentSkillAssessments,
-  updateSkillAssessmentRecord,
-} from "../lib/firestoreService";
-import type {
-  SkillAssessmentRecord,
-  SkillProofStatus,
-  StudentAssessment,
-  StudentResumeAnalysis,
-} from "../types/domain";
+import type { StudentAssessment, StudentResumeAnalysis } from "../types/domain";
 
 type CareerTrustTab = "passport" | "simulator";
+export type SkillClaimStatus = "Claimed" | "Pending Review";
 
-const COMMON_SKILL_SUGGESTIONS = [
+export interface SkillPassportClaim {
+  id: string;
+  studentId: string;
+  skillName: string;
+  category: string;
+  status: SkillClaimStatus;
+  githubRepoUrl?: string;
+  certificateUrl?: string;
+  evidenceText?: string;
+  claimedDateMs: number;
+}
+
+const SKILL_CATEGORIES = [
+  "Frontend Development",
+  "Backend Development",
+  "Full Stack Development",
+  "Data Science & AI",
+  "Database & SQL",
+  "Cloud & DevOps",
+  "Mobile Development",
+  "Algorithms & Data Structures",
+  "General Technical",
+  "Soft Skills",
+] as const;
+
+const COMMON_SIMULATOR_SKILLS = [
   "JavaScript",
   "TypeScript",
   "React",
@@ -50,13 +61,22 @@ const COMMON_SKILL_SUGGESTIONS = [
   "Docker",
   "AWS",
   "Git",
-  "REST APIs",
-  "Data Structures",
+  "Java",
+  "CSS",
 ];
+
+function formatClaimDate(ms: number): string {
+  return new Date(ms).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
 
 export function CareerTrustPage() {
   const navigate = useNavigate();
-  const { notifyError, notifyInfo, notifySuccess } = useNotifications();
+  const { user } = useAuth();
+  const { notifyInfo, notifySuccess, notifyError } = useNotifications();
   const {
     students,
     selectedStudentId,
@@ -68,63 +88,65 @@ export function CareerTrustPage() {
   } = useStudents();
 
   const [activeTab, setActiveTab] = useState<CareerTrustTab>("passport");
-  const [skillAssessments, setSkillAssessments] = useState<SkillAssessmentRecord[]>([]);
-  const [loadingAssessments, setLoadingAssessments] = useState(false);
-  const [assessmentError, setAssessmentError] = useState<string | null>(null);
+  const [skillClaims, setSkillClaims] = useState<SkillPassportClaim[]>([]);
 
   // New skill claim modal state
   const [showClaimModal, setShowClaimModal] = useState(false);
   const [newSkillName, setNewSkillName] = useState("");
-  const [newCategory, setNewCategory] = useState("Technical Skill");
-  const [newStatus, setNewStatus] = useState<SkillProofStatus>("claimed");
-  const [newScore, setNewScore] = useState<number | string>("85");
+  const [newCategory, setNewCategory] = useState<string>("Frontend Development");
+  const [newStatus, setNewStatus] = useState<SkillClaimStatus>("Claimed");
+  const [newGithubUrl, setNewGithubUrl] = useState("");
+  const [newCertificateUrl, setNewCertificateUrl] = useState("");
   const [newEvidence, setNewEvidence] = useState("");
-  const [submittingClaim, setSubmittingClaim] = useState(false);
 
-  // What-If Simulator state (overrides active student resume/assessment for simulation)
+  // What-If Simulator state
   const [simulatedSkills, setSimulatedSkills] = useState<string[]>([]);
   const [simulatedAcademicScore, setSimulatedAcademicScore] = useState<number>(85);
   const [simulatedInterests, setSimulatedInterests] = useState<string[]>([]);
 
-  // Load skill assessments from Firestore when student changes
+  // Storage key scoped to authenticated user and active student
+  const storageKey = useMemo(() => {
+    if (!selectedStudent) return null;
+    const uid = user?.uid || "local_user";
+    return `pathforge_skill_passport_${uid}_${selectedStudent.id}`;
+  }, [user?.uid, selectedStudent]);
+
+  // Load claims from localStorage when active student changes
   useEffect(() => {
-    if (!selectedStudent || !selectedStudent.ownerId) {
-      setSkillAssessments([]);
+    if (!storageKey) {
+      setSkillClaims([]);
       return;
     }
 
-    let active = true;
-    setLoadingAssessments(true);
-    setAssessmentError(null);
-
-    listStudentSkillAssessments(selectedStudent.ownerId, selectedStudent.id)
-      .then((records) => {
-        if (active) setSkillAssessments(records);
-      })
-      .catch((err) => {
-        if (active) {
-          const raw = err instanceof Error ? err.message : String(err);
-          let helpfulMsg = "Failed to load skill passport.";
-          if (raw.includes("Missing or insufficient permissions") || raw.includes("permission-denied")) {
-            helpfulMsg = "Firestore permission denied. Please verify that you are signed in with a verified Google account and that the selected student record belongs to your account.";
-          } else if (raw.includes("offline") || raw.includes("client is offline")) {
-            helpfulMsg = "Firestore network offline. Please check your connection.";
-          } else {
-            helpfulMsg = raw;
-          }
-          setAssessmentError(helpfulMsg);
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setSkillClaims(parsed);
+        } else {
+          setSkillClaims([]);
         }
-      })
-      .finally(() => {
-        if (active) setLoadingAssessments(false);
-      });
+      } else {
+        setSkillClaims([]);
+      }
+    } catch (err) {
+      console.error("Failed to load skill passport claims:", err);
+      setSkillClaims([]);
+    }
+  }, [storageKey]);
 
-    return () => {
-      active = false;
-    };
-  }, [selectedStudent]);
+  // Helper to persist claims to localStorage
+  const persistClaims = (updatedClaims: SkillPassportClaim[]) => {
+    if (!storageKey) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(updatedClaims));
+    } catch (err) {
+      console.error("Failed to persist skill claims:", err);
+      notifyError("Could not save skill claim to browser local storage.");
+    }
+  };
 
-  // Sync simulator defaults with student career interests / simulated skills
   useEffect(() => {
     if (selectedStudent?.careerInterests) {
       setSimulatedInterests(selectedStudent.careerInterests);
@@ -142,7 +164,7 @@ export function CareerTrustPage() {
     [students]
   );
 
-  const handleClaimSkill = async (e: React.FormEvent) => {
+  const handleAddClaim = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudent) return;
     if (!newSkillName.trim()) {
@@ -150,78 +172,50 @@ export function CareerTrustPage() {
       return;
     }
 
-    setSubmittingClaim(true);
-    try {
-      const scoreNum = newScore !== "" ? Number(newScore) : null;
-      const id = await createSkillAssessmentRecord(selectedStudent.ownerId, selectedStudent.id, {
-        skillName: newSkillName.trim(),
-        category: newCategory.trim() || "Technical Skill",
-        status: newStatus,
-        score: Number.isFinite(scoreNum) ? scoreNum : null,
-        evidenceText: newEvidence.trim(),
-        verificationNotes: newStatus === "verified" ? "Verified via Career Trust Passport." : "Pending review.",
-      });
+    const claim: SkillPassportClaim = {
+      id: `claim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      studentId: selectedStudent.id,
+      skillName: newSkillName.trim(),
+      category: newCategory.trim() || "Technical Skill",
+      status: newStatus,
+      githubRepoUrl: newGithubUrl.trim() || undefined,
+      certificateUrl: newCertificateUrl.trim() || undefined,
+      evidenceText: newEvidence.trim() || undefined,
+      claimedDateMs: Date.now(),
+    };
 
-      const newRecord: SkillAssessmentRecord = {
-        id,
-        ownerId: selectedStudent.ownerId,
-        studentId: selectedStudent.id,
-        skillName: newSkillName.trim(),
-        category: newCategory.trim() || "Technical Skill",
-        status: newStatus,
-        score: Number.isFinite(scoreNum) ? scoreNum : null,
-        evidenceText: newEvidence.trim(),
-        verificationNotes: newStatus === "verified" ? "Verified via Career Trust Passport." : "Pending review.",
-        verifiedDateMs: newStatus === "verified" ? Date.now() : null,
-        createdAt: { toMillis: () => Date.now() } as any,
-        updatedAt: { toMillis: () => Date.now() } as any,
-      };
+    const updated = [claim, ...skillClaims];
+    setSkillClaims(updated);
+    persistClaims(updated);
+    notifySuccess(`Logged skill claim for "${claim.skillName}".`);
 
-      setSkillAssessments((prev) => [newRecord, ...prev]);
-      notifySuccess("Skill proof recorded successfully!");
-      setShowClaimModal(false);
-      setNewSkillName("");
-      setNewEvidence("");
-      setNewScore("85");
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : "Failed to record skill proof.");
-    } finally {
-      setSubmittingClaim(false);
-    }
+    setShowClaimModal(false);
+    setNewSkillName("");
+    setNewCategory("Frontend Development");
+    setNewStatus("Claimed");
+    setNewGithubUrl("");
+    setNewCertificateUrl("");
+    setNewEvidence("");
   };
 
-  const handleUpdateStatus = async (assessmentId: string, status: SkillProofStatus) => {
-    if (!selectedStudent) return;
-    try {
-      await updateSkillAssessmentRecord(selectedStudent.id, assessmentId, {
-        status,
-        verificationNotes: status === "verified" ? "Manually verified by counselor/system." : "Marked for retake.",
-      });
-      setSkillAssessments((prev) =>
-        prev.map((a) => (a.id === assessmentId ? { ...a, status, verifiedDateMs: status === "verified" ? Date.now() : a.verifiedDateMs } : a))
-      );
-      notifyInfo(`Skill status updated to ${status}.`);
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : "Failed to update status.");
-    }
+  const handleDeleteClaim = (claimId: string, skillName: string) => {
+    const updated = skillClaims.filter((c) => c.id !== claimId);
+    setSkillClaims(updated);
+    persistClaims(updated);
+    notifyInfo(`Removed "${skillName}" from Skill Passport.`);
   };
 
-  const handleDeleteAssessment = async (assessmentId: string) => {
-    if (!selectedStudent) return;
-    try {
-      await deleteSkillAssessmentRecord(selectedStudent.id, assessmentId);
-      setSkillAssessments((prev) => prev.filter((a) => a.id !== assessmentId));
-      notifyInfo("Skill proof removed.");
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : "Failed to delete skill assessment.");
-    }
+  const handleToggleStatus = (claimId: string, nextStatus: SkillClaimStatus) => {
+    const updated = skillClaims.map((c) => (c.id === claimId ? { ...c, status: nextStatus } : c));
+    setSkillClaims(updated);
+    persistClaims(updated);
+    notifyInfo(`Status set to "${nextStatus}".`);
   };
 
-  // What-If Simulator Evaluation
+  // What-If Simulator evaluation
   const simulationResult = useMemo(() => {
     if (!selectedStudent) return null;
 
-    // Construct simulated resume analysis for careerMatcher
     const simulatedResume: StudentResumeAnalysis = {
       id: "simulated-resume",
       ownerId: selectedStudent.ownerId,
@@ -282,6 +276,19 @@ export function CareerTrustPage() {
     });
   }, [selectedStudent, simulatedSkills, simulatedAcademicScore, simulatedInterests]);
 
+  const claimedCount = useMemo(
+    () => skillClaims.filter((c) => c.status === "Claimed").length,
+    [skillClaims]
+  );
+  const pendingReviewCount = useMemo(
+    () => skillClaims.filter((c) => c.status === "Pending Review").length,
+    [skillClaims]
+  );
+  const evidenceCount = useMemo(
+    () => skillClaims.filter((c) => Boolean(c.githubRepoUrl || c.certificateUrl || c.evidenceText)).length,
+    [skillClaims]
+  );
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 6 }}
@@ -290,9 +297,9 @@ export function CareerTrustPage() {
       className="space-y-6"
     >
       <SectionHeader
-        kicker="Signature Innovation · Career Trust & Simulation"
-        title="Career Trust & Simulation Intelligence"
-        description="Verify candidate skill passports with cryptographically sound proof logs and run real-time What-If career simulation models."
+        kicker="Career Trust & Simulation"
+        title="Career Trust & Simulation"
+        description="Track student skill claims with authentic project repositories and certificates, and run What-If career compatibility simulations."
         action={
           students.length > 0 ? (
             <div className="w-full sm:w-72">
@@ -311,6 +318,11 @@ export function CareerTrustPage() {
         }
       />
 
+      <div className="bg-[#15151C]/60 border border-white/[0.06] rounded-lg px-4 py-2.5 flex items-center justify-between text-xs text-[#A1A1AA]">
+        <span>Skill Passport claims are saved locally on this device for the selected student.</span>
+        <span className="text-[#A78BFA] font-medium">LocalStorage active</span>
+      </div>
+
       {studentsLoading ? (
         <LoadingState rows={4} label="Loading Career Trust workspace..." />
       ) : studentsError ? (
@@ -319,13 +331,12 @@ export function CareerTrustPage() {
         <EmptyState
           icon={Users}
           title="Select a student profile"
-          description="Skill Passport verification and What-If career simulations are anchored to a student profile."
+          description="Skill Passport tracking and What-If career simulations are anchored to a student profile."
           actionLabel="Go to Student Profiles"
           onAction={() => navigate("/students")}
         />
       ) : (
         <div className="space-y-6">
-          {/* Sub-navigation tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
             <nav aria-label="Career Trust sections" className="flex gap-2">
               <button
@@ -338,7 +349,7 @@ export function CareerTrustPage() {
                 }`}
               >
                 <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
-                Skill Proof Engine & Passport ({skillAssessments.length})
+                Skill Passport ({skillClaims.length})
               </button>
               <button
                 type="button"
@@ -361,65 +372,61 @@ export function CareerTrustPage() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-xs font-semibold text-white cursor-pointer shadow-sm"
               >
                 <Plus className="w-4 h-4" />
-                Claim Skill Proof
+                Add Skill Claim
               </button>
             )}
           </div>
 
-          {/* TAB 1: SKILL PROOF ENGINE & PASSPORT */}
+          {/* TAB 1: SKILL PASSPORT */}
           {activeTab === "passport" && (
             <div className="space-y-6">
-              {/* Summary Stats Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="rounded-xl bg-[#15151C] border border-white/[0.09] p-4">
-                  <p className="text-xs text-[#71717A]">Verified Skill Proofs</p>
-                  <p className="font-display text-2xl font-bold text-emerald-400 mt-1">
-                    {skillAssessments.filter((a) => a.status === "verified").length}
+                  <p className="text-xs text-[#71717A]">Total Skills Logged</p>
+                  <p className="font-display text-2xl font-bold text-[#F4F4F6] mt-1">
+                    {skillClaims.length}
                   </p>
-                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">Cryptographically signed records</p>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">Recorded in student passport</p>
                 </div>
                 <div className="rounded-xl bg-[#15151C] border border-white/[0.09] p-4">
-                  <p className="text-xs text-[#71717A]">Claimed / Pending Review</p>
+                  <p className="text-xs text-[#71717A]">Claimed</p>
                   <p className="font-display text-2xl font-bold text-[#C4B5FD] mt-1">
-                    {skillAssessments.filter((a) => a.status === "claimed").length}
+                    {claimedCount}
                   </p>
-                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">Awaiting verification badge</p>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">Self-reported by student</p>
                 </div>
                 <div className="rounded-xl bg-[#15151C] border border-white/[0.09] p-4">
-                  <p className="text-xs text-[#71717A]">Average Proof Score</p>
-                  <p className="font-display text-2xl font-bold text-[#D4AF37] mt-1">
-                    {skillAssessments.length > 0
-                      ? Math.round(
-                          skillAssessments.reduce((acc, cur) => acc + (cur.score ?? 0), 0) /
-                            skillAssessments.length
-                        )
-                      : 0}
-                    /100
+                  <p className="text-xs text-[#71717A]">Pending Review</p>
+                  <p className="font-display text-2xl font-bold text-amber-300 mt-1">
+                    {pendingReviewCount}
                   </p>
-                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">Based on recorded evaluations</p>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">Submitted for counselor audit</p>
+                </div>
+                <div className="rounded-xl bg-[#15151C] border border-white/[0.09] p-4">
+                  <p className="text-xs text-[#71717A]">Evidence Attached</p>
+                  <p className="font-display text-2xl font-bold text-emerald-400 mt-1">
+                    {evidenceCount}
+                  </p>
+                  <p className="text-[11px] text-[#A1A1AA] mt-0.5">With repository or certificate link</p>
                 </div>
               </div>
 
-              {loadingAssessments ? (
-                <LoadingState rows={3} label="Loading skill passport proofs..." />
-              ) : assessmentError ? (
-                <ErrorState title="Failed to load skill passport" message={assessmentError} />
-              ) : skillAssessments.length === 0 ? (
+              {skillClaims.length === 0 ? (
                 <EmptyState
                   icon={ShieldCheck}
-                  title="No skill proofs claimed yet"
-                  description={`Add technical or soft skill proofs for ${selectedStudent.fullName} to build an unalterable career passport.`}
-                  actionLabel="Claim First Skill Proof"
+                  title="No skill claims recorded yet"
+                  description={`Add technical skills, GitHub project links, and certificate credentials for ${selectedStudent.fullName} to build an authentic portfolio skill passport.`}
+                  actionLabel="Add First Skill Claim"
                   onAction={() => setShowClaimModal(true)}
                 />
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {skillAssessments.map((item) => (
+                  {skillClaims.map((item) => (
                     <div
                       key={item.id}
                       className="rounded-xl bg-[#15151C] border border-white/[0.09] p-5 space-y-4 flex flex-col justify-between"
                     >
-                      <div className="space-y-2">
+                      <div className="space-y-3">
                         <div className="flex items-start justify-between gap-3">
                           <div>
                             <span className="text-[11px] uppercase tracking-[0.14em] text-[#D4AF37] font-medium">
@@ -431,63 +438,80 @@ export function CareerTrustPage() {
                           </div>
                           <span
                             className={`px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 ${
-                              item.status === "verified"
-                                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                                : item.status === "retake_required"
-                                  ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                                  : "bg-[#7C3AED]/15 text-[#C4B5FD] border border-[#7C3AED]/30"
+                              item.status === "Pending Review"
+                                ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                : "bg-[#7C3AED]/15 text-[#C4B5FD] border border-[#7C3AED]/30"
                             }`}
                           >
-                            {item.status === "verified" && <CheckCircle2 className="w-3.5 h-3.5" />}
-                            {item.status === "claimed" && <Clock className="w-3.5 h-3.5" />}
-                            {item.status === "retake_required" && <RefreshCw className="w-3.5 h-3.5" />}
-                            {item.status === "verified"
-                              ? "Verified"
-                              : item.status === "retake_required"
-                                ? "Retake Required"
-                                : "Claimed"}
+                            <Clock className="w-3.5 h-3.5" />
+                            {item.status}
                           </span>
                         </div>
 
                         {item.evidenceText && (
-                          <p className="text-xs text-[#D4D4D8] bg-[#0E0E12] border border-white/[0.06] p-3 rounded-lg">
-                            <span className="font-medium text-[#A1A1AA]">Evidence:</span> {item.evidenceText}
+                          <p className="text-xs text-[#D4D4D8] bg-[#0E0E12] border border-white/[0.06] p-3 rounded-lg whitespace-pre-wrap">
+                            <span className="font-medium text-[#A1A1AA]">Evidence Description:</span>{" "}
+                            {item.evidenceText}
                           </p>
                         )}
 
-                        <div className="flex items-center justify-between text-xs text-[#71717A]">
-                          <span>Score: {item.score !== null ? `${item.score}/100` : "Unscored"}</span>
-                          <span>{item.verificationNotes}</span>
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          {item.githubRepoUrl && (
+                            <a
+                              href={item.githubRepoUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0E0E12] border border-white/[0.08] font-medium text-[#A78BFA] hover:text-[#C4B5FD] hover:border-white/[0.15] transition-colors"
+                            >
+                              <Github className="w-3.5 h-3.5" />
+                              <span>GitHub Repository</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          {item.certificateUrl && (
+                            <a
+                              href={item.certificateUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0E0E12] border border-white/[0.08] font-medium text-[#D4AF37] hover:text-[#E5C158] hover:border-white/[0.15] transition-colors"
+                            >
+                              <span>Certificate Credential</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+
+                        <div className="text-[11px] text-[#71717A] pt-1">
+                          Logged on {formatClaimDate(item.claimedDateMs)}
                         </div>
                       </div>
 
                       <div className="flex items-center justify-between pt-3 border-t border-white/[0.08]">
                         <div className="flex items-center gap-2">
-                          {item.status !== "verified" && (
+                          {item.status === "Claimed" ? (
                             <button
                               type="button"
-                              onClick={() => handleUpdateStatus(item.id, "verified")}
-                              className="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-medium text-emerald-300 cursor-pointer"
+                              onClick={() => handleToggleStatus(item.id, "Pending Review")}
+                              className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-xs font-medium text-amber-300 cursor-pointer transition-colors"
                             >
-                              Verify Proof
+                              Submit for Review
                             </button>
-                          )}
-                          {item.status !== "retake_required" && (
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => handleUpdateStatus(item.id, "retake_required")}
-                              className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-xs font-medium text-amber-300 cursor-pointer"
+                              onClick={() => handleToggleStatus(item.id, "Claimed")}
+                              className="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer transition-colors"
                             >
-                              Flag Retake
+                              Mark as Claimed
                             </button>
                           )}
                         </div>
 
                         <button
                           type="button"
-                          onClick={() => handleDeleteAssessment(item.id)}
+                          onClick={() => handleDeleteClaim(item.id, item.skillName)}
                           aria-label={`Delete ${item.skillName}`}
-                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-red-500/15 text-[#71717A] hover:text-red-400 cursor-pointer"
+                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-red-500/15 text-[#71717A] hover:text-red-400 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -511,18 +535,17 @@ export function CareerTrustPage() {
                     Interactive Career Fit Simulator
                   </h3>
                   <p className="text-xs text-[#A1A1AA]">
-                    Toggle skills and adjust simulated academic scores to instantly observe how career matching scores and gap analyses respond.
+                    Toggle skills and adjust simulated academic scores to observe simulated career compatibility and missing skill gaps.
                   </p>
                 </div>
 
-                {/* Simulation Controls Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
                   <div className="space-y-3">
                     <label className="text-xs font-semibold text-[#E4E4E7] block">
                       Simulate Technical Skills (Click to toggle)
                     </label>
                     <div className="flex flex-wrap gap-2">
-                      {COMMON_SKILL_SUGGESTIONS.map((skill) => {
+                      {COMMON_SIMULATOR_SKILLS.map((skill) => {
                         const active = simulatedSkills.includes(skill);
                         return (
                           <button
@@ -569,14 +592,13 @@ export function CareerTrustPage() {
                         Skills tested: {simulatedSkills.length > 0 ? simulatedSkills.join(", ") : "None selected"}
                       </p>
                       <p className="text-[11px] text-[#A1A1AA]">
-                        Methodology: Re-weighted across active technical, academic, soft, and interest components.
+                        Methodology: Re-weighted across active technical, academic, soft, and interest components using careerMatcher.
                       </p>
                     </div>
                   </div>
                 </div>
               </section>
 
-              {/* Simulated Recommendations Output */}
               <div className="space-y-4">
                 <h4 className="font-display text-base font-semibold text-[#F4F4F6]">
                   Simulated Career Compatibility Results
@@ -629,7 +651,7 @@ export function CareerTrustPage() {
         </div>
       )}
 
-      {/* Claim Skill Proof Modal */}
+      {/* Add Skill Claim Modal */}
       {showClaimModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
@@ -637,9 +659,9 @@ export function CareerTrustPage() {
             onClick={() => setShowClaimModal(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full max-w-lg rounded-xl bg-[#15151C] border border-white/[0.12] p-6 space-y-5 shadow-2xl">
+          <div className="relative z-10 w-full max-w-lg rounded-xl bg-[#15151C] border border-white/[0.12] p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-semibold text-[#F4F4F6]">Claim New Skill Proof</h3>
+              <h3 className="font-display text-lg font-semibold text-[#F4F4F6]">Add Skill Passport Claim</h3>
               <button
                 type="button"
                 onClick={() => setShowClaimModal(false)}
@@ -649,61 +671,75 @@ export function CareerTrustPage() {
               </button>
             </div>
 
-            <form onSubmit={handleClaimSkill} className="space-y-4">
+            <form onSubmit={handleAddClaim} className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[#E4E4E7]">Skill Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. React & TypeScript, Data Structures, Python"
+                  placeholder="e.g. React, TypeScript, Python, Docker, SQL"
                   value={newSkillName}
                   onChange={(e) => setNewSkillName(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-lg bg-[#0E0E12] border border-white/[0.1] text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[#E4E4E7]">Category</label>
-                  <input
-                    type="text"
+                  <select
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-lg bg-[#0E0E12] border border-white/[0.1] text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
-                  />
+                  >
+                    {SKILL_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[#E4E4E7]">Initial Status</label>
                   <select
                     value={newStatus}
-                    onChange={(e) => setNewStatus(e.target.value as SkillProofStatus)}
+                    onChange={(e) => setNewStatus(e.target.value as SkillClaimStatus)}
                     className="w-full px-3.5 py-2 rounded-lg bg-[#0E0E12] border border-white/[0.1] text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
                   >
-                    <option value="claimed">Claimed</option>
-                    <option value="verified">Verified</option>
-                    <option value="retake_required">Retake Required</option>
+                    <option value="Claimed">Claimed</option>
+                    <option value="Pending Review">Pending Review</option>
                   </select>
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[#E4E4E7]">Proficiency Score (0–100)</label>
+                <label className="text-xs font-medium text-[#E4E4E7]">GitHub Project URL (Optional)</label>
                 <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={newScore}
-                  onChange={(e) => setNewScore(e.target.value)}
+                  type="url"
+                  placeholder="https://github.com/username/project"
+                  value={newGithubUrl}
+                  onChange={(e) => setNewGithubUrl(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-lg bg-[#0E0E12] border border-white/[0.1] text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[#E4E4E7]">Project / Evidence Description</label>
+                <label className="text-xs font-medium text-[#E4E4E7]">Certificate URL (Optional)</label>
+                <input
+                  type="url"
+                  placeholder="https://coursera.org/verify/... or certificate link"
+                  value={newCertificateUrl}
+                  onChange={(e) => setNewCertificateUrl(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-lg bg-[#0E0E12] border border-white/[0.1] text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#E4E4E7]">Supporting Evidence Description</label>
                 <textarea
                   rows={3}
-                  placeholder="Describe project GitHub repository, certificate, or assessment result..."
+                  placeholder="Describe projects built, key libraries used, coursework, or practical experience..."
                   value={newEvidence}
                   onChange={(e) => setNewEvidence(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-lg bg-[#0E0E12] border border-white/[0.1] text-sm text-[#F4F4F6] focus:outline-none focus:border-[#7C3AED]"
@@ -720,10 +756,9 @@ export function CareerTrustPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingClaim}
                   className="px-4 py-2 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-xs font-semibold text-white cursor-pointer"
                 >
-                  {submittingClaim ? "Saving..." : "Save Skill Proof"}
+                  Save Skill Claim
                 </button>
               </div>
             </form>

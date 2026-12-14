@@ -53,7 +53,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
                   </div>
                   {isCareerTrust && (
                     <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-[#D4AF37]/25 text-[#E5C158] border border-[#D4AF37]/40 shrink-0">
-                      Signature
+                      Trust
                     </span>
                   )}
                 </>

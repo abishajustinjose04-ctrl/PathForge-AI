@@ -1071,6 +1071,11 @@ export function LearningRoadmapPage() {
         }
       />
 
+      <div className="bg-[#15151C]/60 border border-white/[0.06] rounded-lg px-4 py-2.5 flex items-center justify-between text-xs text-[#A1A1AA]">
+        <span>Roadmap progress and milestone notes are saved locally on this device.</span>
+        <span className="text-[#A78BFA] font-medium">LocalStorage persistence active</span>
+      </div>
+
       {showCatalogueDrawer && (
         <section className="bg-[#15151C] border border-white/[0.08] rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">

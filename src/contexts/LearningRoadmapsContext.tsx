@@ -7,13 +7,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  createLearningRoadmapRecord,
-  deleteLearningRoadmapRecord,
-  listStudentLearningRoadmaps,
-  updateLearningRoadmapProgressRecord,
-  type CreateLearningRoadmapInput,
-  type UpdateLearningRoadmapProgressInput,
+import type {
+  CreateLearningRoadmapInput,
+  UpdateLearningRoadmapProgressInput,
 } from "../lib/firestoreService";
 import type { StudentLearningRoadmap } from "../types/domain";
 import { useAuth } from "./AuthContext";
@@ -39,10 +35,12 @@ const LearningRoadmapsContext = createContext<
   LearningRoadmapsContextValue | undefined
 >(undefined);
 
+const STORAGE_KEY_PREFIX = "pathforge_learning_roadmaps";
+
 export function LearningRoadmapsProvider({ children }: { children: ReactNode }) {
   const { authReady, user } = useAuth();
   const { students, loading: studentsLoading } = useStudents();
-  const uid = user?.uid ?? null;
+  const uid = user?.uid ?? "anonymous";
 
   const [roadmapsByStudent, setRoadmapsByStudent] = useState<
     Record<string, StudentLearningRoadmap[]>
@@ -57,85 +55,87 @@ export function LearningRoadmapsProvider({ children }: { children: ReactNode }) 
   );
 
   useEffect(() => {
-    if (!authReady || !uid || studentsLoading) {
-      if (!authReady || !uid) {
-        setRoadmapsByStudent({});
-        setLoading(false);
-        setError(null);
-      }
+    if (!authReady || studentsLoading) {
       return;
     }
 
-    if (students.length === 0) {
-      setRoadmapsByStudent({});
-      setLoading(false);
-      setError(null);
-      return;
-    }
-
-    let cancelled = false;
     setLoading(true);
-    setError(null);
+    try {
+      const storageKey = `${STORAGE_KEY_PREFIX}_${uid}`;
+      const raw = localStorage.getItem(storageKey);
+      const parsedMap: Record<string, StudentLearningRoadmap[]> = raw ? JSON.parse(raw) : {};
 
-    Promise.all(
-      students.map(async (student) => {
-        const items = await listStudentLearningRoadmaps(uid, student.id);
-        return [student.id, items] as const;
-      })
-    )
-      .then((entries) => {
-        if (cancelled) return;
-        const map: Record<string, StudentLearningRoadmap[]> = {};
-        for (const [id, items] of entries) {
-          map[id] = items;
-        }
-        setRoadmapsByStudent(map);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setLoading(false);
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Failed to load learning roadmaps from Firestore."
-        );
-      });
+      const restoredMap: Record<string, StudentLearningRoadmap[]> = {};
+      for (const student of students) {
+        const list = parsedMap[student.id] || [];
+        restoredMap[student.id] = list.map((item) => ({
+          ...item,
+          createdAt:
+            item.createdAt && typeof (item.createdAt as any).toMillis === "function"
+              ? item.createdAt
+              : ({ toMillis: () => (item.createdAt as any)?.ms || Date.now() } as any),
+          updatedAt:
+            item.updatedAt && typeof (item.updatedAt as any).toMillis === "function"
+              ? item.updatedAt
+              : ({ toMillis: () => (item.updatedAt as any)?.ms || Date.now() } as any),
+        }));
+      }
+      setRoadmapsByStudent(restoredMap);
+      setError(null);
+    } catch (err) {
+      console.error("Failed to load local learning roadmaps:", err);
+      setError("Failed to load learning roadmaps from local storage.");
+    } finally {
+      setLoading(false);
+    }
+  }, [authReady, uid, studentIdsKey, studentsLoading, refreshTick, students]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, uid, studentsLoading, studentIdsKey, refreshTick, students]);
-
-  const refreshSingleStudent = useCallback(
-    async (studentId: string, preferTopId?: string) => {
-      if (!uid) return;
-      const items = await listStudentLearningRoadmaps(uid, studentId);
-      const sorted = preferTopId
-        ? [...items].sort((a, b) => {
-            if (a.id === preferTopId && !a.createdAt?.toMillis?.()) return -1;
-            if (b.id === preferTopId && !b.createdAt?.toMillis?.()) return 1;
-            return (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0);
-          })
-        : items;
-      setRoadmapsByStudent((prev) => ({
-        ...prev,
-        [studentId]: sorted,
-      }));
-    },
-    [uid]
-  );
+  const persistMap = (newMap: Record<string, StudentLearningRoadmap[]>) => {
+    try {
+      const storageKey = `${STORAGE_KEY_PREFIX}_${uid}`;
+      localStorage.setItem(storageKey, JSON.stringify(newMap));
+    } catch (err) {
+      console.error("Failed to save learning roadmaps to local storage:", err);
+    }
+  };
 
   const saveRoadmap = useCallback(
-    async (studentId: string, input: CreateLearningRoadmapInput) => {
-      if (!uid) {
-        throw new Error("Authentication required to save a learning roadmap.");
-      }
-      const id = await createLearningRoadmapRecord(uid, studentId, input);
-      await refreshSingleStudent(studentId, id);
-      return id;
+    async (studentId: string, input: CreateLearningRoadmapInput): Promise<string> => {
+      const roadmapId = `roadmap_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+      const nowMs = Date.now();
+      const newRoadmap: StudentLearningRoadmap = {
+        id: roadmapId,
+        ownerId: uid,
+        studentId,
+        careerId: input.careerId,
+        careerTitle: input.careerTitle,
+        title: input.title,
+        generationMode: input.generationMode,
+        modelUsed: input.modelUsed,
+        preferences: input.preferences,
+        skillGapSummary: input.skillGapSummary,
+        stages: input.stages,
+        milestones: input.milestones,
+        resourceIds: input.resourceIds,
+        portfolioCapstone: input.portfolioCapstone,
+        totalEstimatedWeeks: input.totalEstimatedWeeks,
+        totalEstimatedHours: input.totalEstimatedHours,
+        progressSummary: input.progressSummary,
+        createdAt: { toMillis: () => nowMs } as any,
+        updatedAt: { toMillis: () => nowMs } as any,
+      };
+
+      setRoadmapsByStudent((prev) => {
+        const studentList = prev[studentId] || [];
+        const nextList = [newRoadmap, ...studentList];
+        const updated = { ...prev, [studentId]: nextList };
+        persistMap(updated);
+        return updated;
+      });
+
+      return roadmapId;
     },
-    [uid, refreshSingleStudent]
+    [uid]
   );
 
   const updateRoadmapProgress = useCallback(
@@ -143,25 +143,41 @@ export function LearningRoadmapsProvider({ children }: { children: ReactNode }) 
       studentId: string,
       roadmapId: string,
       input: UpdateLearningRoadmapProgressInput
-    ) => {
-      if (!uid) {
-        throw new Error("Authentication required to update learning roadmap progress.");
-      }
-      await updateLearningRoadmapProgressRecord(studentId, roadmapId, input);
-      await refreshSingleStudent(studentId);
+    ): Promise<void> => {
+      const nowMs = Date.now();
+      setRoadmapsByStudent((prev) => {
+        const studentList = prev[studentId] || [];
+        const nextList = studentList.map((rm) => {
+          if (rm.id !== roadmapId) return rm;
+          return {
+            ...rm,
+            milestones: input.milestones,
+            preferences: input.preferences,
+            progressSummary: input.progressSummary,
+            totalEstimatedWeeks: input.totalEstimatedWeeks,
+            totalEstimatedHours: input.totalEstimatedHours,
+            updatedAt: { toMillis: () => nowMs } as any,
+          };
+        });
+        const updated = { ...prev, [studentId]: nextList };
+        persistMap(updated);
+        return updated;
+      });
     },
-    [uid, refreshSingleStudent]
+    [uid]
   );
 
   const deleteRoadmap = useCallback(
-    async (studentId: string, roadmapId: string) => {
-      if (!uid) {
-        throw new Error("Authentication required to delete a learning roadmap.");
-      }
-      await deleteLearningRoadmapRecord(studentId, roadmapId);
-      await refreshSingleStudent(studentId);
+    async (studentId: string, roadmapId: string): Promise<void> => {
+      setRoadmapsByStudent((prev) => {
+        const studentList = prev[studentId] || [];
+        const nextList = studentList.filter((rm) => rm.id !== roadmapId);
+        const updated = { ...prev, [studentId]: nextList };
+        persistMap(updated);
+        return updated;
+      });
     },
-    [uid, refreshSingleStudent]
+    [uid]
   );
 
   const getRoadmapsForStudent = useCallback(

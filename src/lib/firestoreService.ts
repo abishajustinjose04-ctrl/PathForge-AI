@@ -61,8 +61,6 @@ import type {
   StudentResumeAnalysis,
   UpdateStudentInput,
   UserProfile,
-  SkillAssessmentRecord,
-  SkillProofStatus,
 } from "../types/domain";
 import { OperationType } from "../types/firebase";
 import { auth, db, FIREBASE_RUNTIME_TARGET, handleFirestoreError } from "./firebase";
@@ -821,28 +819,7 @@ function sanitizeStages(stages: RoadmapStage[]): RoadmapStage[] {
   }));
 }
 
-export async function listStudentLearningRoadmaps(
-  ownerId: string,
-  studentId: string
-): Promise<StudentLearningRoadmap[]> {
-  const path = `students/${studentId}/learningRoadmaps`;
-  try {
-    const q = query(
-      collection(db, "students", studentId, "learningRoadmaps"),
-      where("ownerId", "==", ownerId),
-      limit(25)
-    );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((docSnap) => ({
-        id: docSnap.id,
-        ...(docSnap.data() as Omit<StudentLearningRoadmap, "id">),
-      }))
-      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
+// listStudentLearningRoadmaps removed in favor of localStorage persistence
 
 export interface RoadmapRulesValidationCheck {
   name: string;
@@ -1269,84 +1246,7 @@ export function buildLearningRoadmapWritePayload(
   };
 }
 
-export async function createLearningRoadmapRecord(
-  ownerId: string,
-  studentId: string,
-  input: CreateLearningRoadmapInput
-): Promise<string> {
-  const payload = buildLearningRoadmapWritePayload(ownerId, studentId, input);
-  const path = `students/${studentId}/learningRoadmaps`;
-  try {
-    if (auth.currentUser && !auth.currentUser.emailVerified) {
-      throw new Error(
-        "Google account email_verified is false; Firestore security rules require a verified email."
-      );
-    }
-    const validation = validateLearningRoadmapPayload(
-      payload,
-      auth.currentUser?.uid ?? ownerId,
-      studentId,
-      auth.currentUser ? auth.currentUser.emailVerified : true
-    );
-    if (!validation.valid) {
-      throw new Error(
-        `Roadmap payload failed pre-flight schema validation: ${validation.failedChecks.join(", ")}`
-      );
-    }
-    const docRef = await addDoc(collection(db, "students", studentId, "learningRoadmaps"), {
-      ...payload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return docRef.id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function updateLearningRoadmapProgressRecord(
-  studentId: string,
-  roadmapId: string,
-  input: UpdateLearningRoadmapProgressInput
-): Promise<void> {
-  if (!studentId || !roadmapId) {
-    throw new Error("Student ID and roadmap ID are required to update progress.");
-  }
-
-  const sanitizedMilestones = sanitizeMilestones(input.milestones ?? []);
-  const totalEstimatedWeeks = Number.isFinite(Number(input.totalEstimatedWeeks))
-    ? Math.min(104, Math.max(1, Math.round(Number(input.totalEstimatedWeeks))))
-    : 12;
-  const totalEstimatedHours = Number.isFinite(Number(input.totalEstimatedHours))
-    ? Math.min(2000, Math.max(1, Math.round(Number(input.totalEstimatedHours))))
-    : 40;
-  const path = `students/${studentId}/learningRoadmaps/${roadmapId}`;
-
-  try {
-    await updateDoc(doc(db, "students", studentId, "learningRoadmaps", roadmapId), {
-      milestones: sanitizedMilestones,
-      preferences: sanitizeLearningPreferences(input.preferences),
-      progressSummary: sanitizeProgressSummary(input.progressSummary),
-      totalEstimatedWeeks,
-      totalEstimatedHours,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function deleteLearningRoadmapRecord(
-  studentId: string,
-  roadmapId: string
-): Promise<void> {
-  const path = `students/${studentId}/learningRoadmaps/${roadmapId}`;
-  try {
-    await deleteDoc(doc(db, "students", studentId, "learningRoadmaps", roadmapId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
+// createLearningRoadmapRecord, updateLearningRoadmapProgressRecord, deleteLearningRoadmapRecord removed in favor of localStorage persistence
 
 const ADMISSION_SESSION_SUMMARY_MAX = 4000;
 
@@ -2788,127 +2688,7 @@ export async function deleteMockInterviewRecord(
   }
 }
 
-export async function listStudentSkillAssessments(
-  ownerId: string,
-  studentId: string
-): Promise<SkillAssessmentRecord[]> {
-  const path = `students/${studentId}/skillAssessments`;
-  try {
-    const q = query(
-      collection(db, "students", studentId, "skillAssessments"),
-      where("ownerId", "==", ownerId),
-      limit(50)
-    );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((docSnap) => ({
-        id: docSnap.id,
-        ...(docSnap.data() as Omit<SkillAssessmentRecord, "id">),
-      }))
-      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export interface CreateSkillAssessmentInput {
-  skillName: string;
-  category: string;
-  status: SkillProofStatus;
-  score?: number | null;
-  evidenceText?: string;
-  verificationNotes?: string;
-}
-
-export async function createSkillAssessmentRecord(
-  ownerId: string,
-  studentId: string,
-  input: CreateSkillAssessmentInput
-): Promise<string> {
-  if (!studentId) {
-    throw new Error("A student profile must be selected.");
-  }
-  const skillName = clampString(input.skillName, 120);
-  if (!skillName) {
-    throw new Error("Skill name is required.");
-  }
-  const category = clampString(input.category, 80) || "Technical Skill";
-  const evidenceText = clampString(input.evidenceText, 2000);
-  const verificationNotes = clampString(input.verificationNotes, 1000);
-  const score =
-    typeof input.score === "number" && Number.isFinite(input.score)
-      ? Math.min(100, Math.max(0, input.score))
-      : null;
-  const verifiedDateMs = input.status === "verified" ? Date.now() : null;
-
-  const path = `students/${studentId}/skillAssessments`;
-  try {
-    const docRef = await addDoc(collection(db, "students", studentId, "skillAssessments"), {
-      ownerId,
-      studentId,
-      skillName,
-      category,
-      status: input.status,
-      score,
-      evidenceText,
-      verificationNotes,
-      verifiedDateMs,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return docRef.id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function updateSkillAssessmentRecord(
-  studentId: string,
-  assessmentId: string,
-  input: {
-    status: SkillProofStatus;
-    score?: number | null;
-    evidenceText?: string;
-    verificationNotes?: string;
-  }
-): Promise<void> {
-  if (!studentId || !assessmentId) {
-    throw new Error("Student ID and assessment ID are required.");
-  }
-  const evidenceText = clampString(input.evidenceText, 2000);
-  const verificationNotes = clampString(input.verificationNotes, 1000);
-  const score =
-    typeof input.score === "number" && Number.isFinite(input.score)
-      ? Math.min(100, Math.max(0, input.score))
-      : null;
-  const verifiedDateMs = input.status === "verified" ? Date.now() : null;
-
-  const path = `students/${studentId}/skillAssessments/${assessmentId}`;
-  try {
-    await updateDoc(doc(db, "students", studentId, "skillAssessments", assessmentId), {
-      status: input.status,
-      score,
-      evidenceText,
-      verificationNotes,
-      verifiedDateMs,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function deleteSkillAssessmentRecord(
-  studentId: string,
-  assessmentId: string
-): Promise<void> {
-  const path = `students/${studentId}/skillAssessments/${assessmentId}`;
-  try {
-    await deleteDoc(doc(db, "students", studentId, "skillAssessments", assessmentId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
+// listStudentSkillAssessments, createSkillAssessmentRecord, updateSkillAssessmentRecord, deleteSkillAssessmentRecord removed in favor of localStorage persistence
 
 
 

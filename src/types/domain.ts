@@ -842,7 +842,12 @@ export interface StudentMockInterview {
   updatedAt: Timestamp;
 }
 
-export type SkillProofStatus = "claimed" | "verified" | "retake_required";
+export type SkillProofStatus =
+  | "claimed"
+  | "pending_review"
+  | "verified"
+  | "certificate_reviewed"
+  | "retake_required";
 
 export interface SkillAssessmentRecord {
   id: string;
@@ -855,6 +860,9 @@ export interface SkillAssessmentRecord {
   evidenceText: string;
   verificationNotes: string;
   verifiedDateMs: number | null;
+  githubRepoUrl?: string;
+  certificateUrl?: string;
+  attemptHistory?: Array<{ score: number; dateMs: number }>;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
