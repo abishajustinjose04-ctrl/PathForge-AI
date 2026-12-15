@@ -32,8 +32,22 @@ function readEnvOrFile(envVal: unknown, fileVal: unknown): string {
   return "";
 }
 
+export const EXISTING_FIRESTORE_DATABASE_ID = "ai-studio-82a30577-383c-4f8e-a82e-d05157dab24f";
+
 function isPlaceholderValue(val: string): boolean {
   return !val || val.startsWith("your_") || val.includes("your_project_id");
+}
+
+function resolveDatabaseId(envVal: unknown, fileVal: unknown): string {
+  for (const candidate of [envVal, fileVal]) {
+    if (typeof candidate === "string") {
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0 && !isPlaceholderValue(trimmed) && trimmed !== "(default)") {
+        return trimmed;
+      }
+    }
+  }
+  return EXISTING_FIRESTORE_DATABASE_ID;
 }
 
 const resolvedOptions: FirebaseOptions = {
@@ -48,9 +62,10 @@ const resolvedOptions: FirebaseOptions = {
   appId: readEnvOrFile(import.meta.env.VITE_FIREBASE_APP_ID, fileConfig.appId),
 };
 
-const resolvedDatabaseId =
-  readEnvOrFile(import.meta.env.VITE_FIREBASE_DATABASE_ID, fileConfig.firestoreDatabaseId) ||
-  "(default)";
+const resolvedDatabaseId = resolveDatabaseId(
+  import.meta.env.VITE_FIREBASE_DATABASE_ID,
+  fileConfig.firestoreDatabaseId
+);
 
 const missingKeys: string[] = [];
 if (isPlaceholderValue(resolvedOptions.apiKey ?? "")) missingKeys.push("VITE_FIREBASE_API_KEY");
@@ -76,10 +91,7 @@ let authInstance: Auth | null = null;
 
 if (isFirebaseConfigured) {
   appInstance = initializeApp(resolvedOptions);
-  dbInstance =
-    resolvedDatabaseId && resolvedDatabaseId !== "(default)"
-      ? getFirestore(appInstance, resolvedDatabaseId)
-      : getFirestore(appInstance);
+  dbInstance = getFirestore(appInstance, resolvedDatabaseId);
   authInstance = getAuth(appInstance);
 } else {
   console.error(firebaseConfigError);
