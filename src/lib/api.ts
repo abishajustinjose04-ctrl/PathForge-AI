@@ -154,6 +154,128 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+export type ResumeApiErrorCode =
+  | "TIMEOUT"
+  | "RATE_LIMITED"
+  | "SERVICE_UNAVAILABLE"
+  | "GATEWAY_ERROR"
+  | "PAYLOAD_TOO_LARGE"
+  | "UNPROCESSABLE_DOCUMENT"
+  | "AUTH_ERROR"
+  | "VALIDATION_ERROR"
+  | "NETWORK_ERROR"
+  | "UNKNOWN";
+
+export class ResumeApiError extends Error {
+  status: number;
+  code: ResumeApiErrorCode;
+  retryable: boolean;
+
+  constructor(
+    message: string,
+    status: number,
+    code: ResumeApiErrorCode,
+    retryable = false
+  ) {
+    super(message);
+    this.name = "ResumeApiError";
+    this.status = status;
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+function classifyResumeHttpError(status: number, serverMessage: string): ResumeApiError {
+  const cleanServerMsg = serverMessage.trim();
+
+  if (status === 429) {
+    return new ResumeApiError(
+      cleanServerMsg ||
+        "Rate limit or Gemini API quota exceeded. Please wait a moment and try again.",
+      429,
+      "RATE_LIMITED",
+      true
+    );
+  }
+
+  if (status === 503) {
+    return new ResumeApiError(
+      cleanServerMsg ||
+        "Gemini AI service is temporarily unavailable due to high demand. Please try again shortly.",
+      503,
+      "SERVICE_UNAVAILABLE",
+      true
+    );
+  }
+
+  if (status === 504) {
+    return new ResumeApiError(
+      cleanServerMsg ||
+        "Resume analysis timed out before completion. Please try again.",
+      504,
+      "TIMEOUT",
+      true
+    );
+  }
+
+  if (status === 500 || status === 502) {
+    return new ResumeApiError(
+      cleanServerMsg ||
+        `Upstream AI service returned an error (HTTP ${status}). Please try again.`,
+      status,
+      "GATEWAY_ERROR",
+      true
+    );
+  }
+
+  if (status === 401 || status === 403) {
+    return new ResumeApiError(
+      cleanServerMsg ||
+        "Authentication session expired or email is not verified. Please sign in again.",
+      status,
+      "AUTH_ERROR",
+      false
+    );
+  }
+
+  if (status === 413) {
+    return new ResumeApiError(
+      cleanServerMsg || "Uploaded resume exceeds the 5 MB file size limit.",
+      413,
+      "PAYLOAD_TOO_LARGE",
+      false
+    );
+  }
+
+  if (status === 422) {
+    return new ResumeApiError(
+      cleanServerMsg ||
+        "Could not extract readable text from this file. Upload a text-based PDF or DOCX document.",
+      422,
+      "UNPROCESSABLE_DOCUMENT",
+      false
+    );
+  }
+
+  if (status === 400) {
+    return new ResumeApiError(
+      cleanServerMsg || "Invalid resume upload request.",
+      400,
+      "VALIDATION_ERROR",
+      false
+    );
+  }
+
+  return new ResumeApiError(
+    cleanServerMsg || `Resume analysis failed (HTTP ${status}).`,
+    status,
+    "UNKNOWN",
+    status >= 500
+  );
+}
+
+const RESUME_CLIENT_XHR_TIMEOUT_MS = 110_000;
+
 export async function analyzeResumeFile(params: {
   file: File;
   targetRole?: string;
@@ -163,10 +285,15 @@ export async function analyzeResumeFile(params: {
   const { file, targetRole, studentContext, onUploadProgress } = params;
 
   if (file.size === 0) {
-    throw new Error("The selected file is empty.");
+    throw new ResumeApiError("The selected file is empty.", 400, "VALIDATION_ERROR", false);
   }
   if (file.size > MAX_RESUME_UPLOAD_BYTES) {
-    throw new Error("File exceeds the 5 MB upload limit.");
+    throw new ResumeApiError(
+      "File exceeds the 5 MB upload limit.",
+      413,
+      "PAYLOAD_TOO_LARGE",
+      false
+    );
   }
 
   const token = await getFirebaseAuthToken();
@@ -182,6 +309,7 @@ export async function analyzeResumeFile(params: {
   return new Promise<ResumeAnalyzeResponse>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/resume/analyze");
+    xhr.timeout = RESUME_CLIENT_XHR_TIMEOUT_MS;
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.setRequestHeader("Accept", "application/json");
     xhr.setRequestHeader("Authorization", `Bearer ${token}`);
@@ -205,16 +333,34 @@ export async function analyzeResumeFile(params: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(parsed as unknown as ResumeAnalyzeResponse);
       } else {
-        const errMsg =
+        const serverErr =
           typeof parsed.error === "string" && parsed.error.trim()
             ? parsed.error
-            : `Resume analysis failed (HTTP ${xhr.status}).`;
-        reject(new Error(errMsg));
+            : "";
+        reject(classifyResumeHttpError(xhr.status, serverErr));
       }
     };
 
+    xhr.ontimeout = () => {
+      reject(
+        new ResumeApiError(
+          "The resume analysis request timed out waiting for a server response. Please try again.",
+          504,
+          "TIMEOUT",
+          true
+        )
+      );
+    };
+
     xhr.onerror = () => {
-      reject(new Error("Network error while uploading resume for analysis."));
+      reject(
+        new ResumeApiError(
+          "Network error while uploading resume for analysis. Please check your connection and try again.",
+          0,
+          "NETWORK_ERROR",
+          true
+        )
+      );
     };
 
     xhr.send(body);

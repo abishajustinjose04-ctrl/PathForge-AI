@@ -1,7 +1,31 @@
 import { GoogleGenAI } from "@google/genai";
 
+function parseTimeoutEnvMs(
+  envValue: string | undefined,
+  fallbackMs: number,
+  minMs: number,
+  maxMs: number
+): number {
+  if (!envValue) return fallbackMs;
+  const parsed = Number(envValue.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallbackMs;
+  return Math.min(maxMs, Math.max(minMs, Math.round(parsed)));
+}
+
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
-export const DEFAULT_GEMINI_TIMEOUT_MS = 45_000;
+export const FAST_FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GEMINI_TIMEOUT_MS = parseTimeoutEnvMs(
+  process.env.GEMINI_TIMEOUT_MS,
+  45_000,
+  10_000,
+  180_000
+);
+export const DEFAULT_RESUME_GEMINI_TIMEOUT_MS = parseTimeoutEnvMs(
+  process.env.GEMINI_RESUME_TIMEOUT_MS,
+  90_000,
+  15_000,
+  180_000
+);
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedApiKey = "";
@@ -49,25 +73,55 @@ export class GeminiTimeoutError extends Error {
 }
 
 export async function withGeminiTimeout<T>(
-  promise: Promise<T>,
+  taskOrPromise: Promise<T> | ((signal: AbortSignal) => Promise<T>),
   actionLabel = "processing your request",
   timeoutMs = DEFAULT_GEMINI_TIMEOUT_MS
 ): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  const taskPromise =
+    typeof taskOrPromise === "function"
+      ? taskOrPromise(controller.signal)
+      : taskOrPromise;
+
   try {
     return await Promise.race([
-      promise,
+      taskPromise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          reject(new GeminiTimeoutError(actionLabel, timeoutMs));
+          timedOut = true;
+          const timeoutError = new GeminiTimeoutError(actionLabel, timeoutMs);
+          controller.abort(timeoutError);
+          reject(timeoutError);
         }, timeoutMs);
       }),
     ]);
+  } catch (err) {
+    if (timedOut || controller.signal.aborted) {
+      if (err instanceof GeminiTimeoutError) {
+        throw err;
+      }
+      if (controller.signal.reason instanceof GeminiTimeoutError) {
+        throw controller.signal.reason;
+      }
+      throw new GeminiTimeoutError(actionLabel, timeoutMs);
+    }
+    throw err;
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
     }
   }
+}
+
+function extractNumericStatus(err: unknown): number {
+  if (typeof err !== "object" || err === null) return 0;
+  const rec = err as { status?: unknown; code?: unknown; statusCode?: unknown };
+  const raw = rec.status ?? rec.statusCode ?? rec.code;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : 0;
 }
 
 export function classifyGeminiError(
@@ -82,10 +136,17 @@ export function classifyGeminiError(
   }
 
   const rawMessage = err instanceof Error ? err.message : "";
-  const statusProp =
-    typeof err === "object" && err !== null && "status" in err
-      ? Number((err as { status?: unknown }).status)
-      : 0;
+  const statusProp = extractNumericStatus(err);
+
+  if (
+    statusProp === 504 ||
+    /504|DEADLINE_EXCEEDED|ETIMEDOUT|gateway timeout|request timed out/i.test(rawMessage)
+  ) {
+    return {
+      statusCode: 504,
+      message: `Gemini AI request timed out upstream while ${actionLabel}. Please try again.`,
+    };
+  }
 
   if (
     statusProp === 429 ||
@@ -99,11 +160,11 @@ export function classifyGeminiError(
 
   if (
     statusProp === 503 ||
-    /503|UNAVAILABLE|overloaded|service unavailable/i.test(rawMessage)
+    /503|UNAVAILABLE|overloaded|high demand|service unavailable/i.test(rawMessage)
   ) {
     return {
       statusCode: 503,
-      message: `Gemini AI service is temporarily busy while ${actionLabel}. Please try again shortly.`,
+      message: `Gemini AI service is temporarily unavailable due to high demand while ${actionLabel}. Please try again shortly.`,
     };
   }
 
@@ -115,6 +176,16 @@ export function classifyGeminiError(
     return {
       statusCode: 503,
       message: "Server Gemini API credentials could not be verified. Please contact the administrator.",
+    };
+  }
+
+  if (statusProp === 400 || /400|INVALID_ARGUMENT/i.test(rawMessage)) {
+    const safeDetail = rawMessage
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[redacted]")
+      .slice(0, 200);
+    return {
+      statusCode: 400,
+      message: `Gemini rejected the request input while ${actionLabel}${safeDetail ? `: ${safeDetail}` : "."}`,
     };
   }
 

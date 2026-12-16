@@ -1,9 +1,11 @@
-import { Type } from "@google/genai";
+import { ThinkingLevel, Type } from "@google/genai";
 import mammoth from "mammoth";
 import { extractText } from "unpdf";
 import {
   classifyGeminiError,
   DEFAULT_GEMINI_MODEL,
+  DEFAULT_RESUME_GEMINI_TIMEOUT_MS,
+  FAST_FALLBACK_GEMINI_MODEL,
   getGeminiClient,
   isGeminiConfigured,
   withGeminiTimeout,
@@ -11,7 +13,7 @@ import {
 
 export const MAX_RESUME_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 const MIN_EXTRACTED_CHARS = 60;
-const MAX_GEMINI_INPUT_CHARS = 40000;
+const MAX_GEMINI_INPUT_CHARS = 24000;
 
 export class ResumeProcessingError extends Error {
   statusCode: number;
@@ -142,7 +144,12 @@ export async function extractResumeText(
       );
     }
 
-    const normalized = rawText.replace(/\u0000/g, "").replace(/[ \t]+\n/g, "\n").trim();
+    const normalized = rawText
+      .replace(/\u0000/g, "")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
     const nonSpaceLength = normalized.replace(/\s+/g, "").length;
     if (nonSpaceLength < MIN_EXTRACTED_CHARS) {
       throw new ResumeProcessingError(
@@ -156,7 +163,12 @@ export async function extractResumeText(
   // DOCX extraction
   try {
     const result = await mammoth.extractRawText({ buffer });
-    const normalized = (result.value ?? "").replace(/\u0000/g, "").trim();
+    const normalized = (result.value ?? "")
+      .replace(/\u0000/g, "")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
     const nonSpaceLength = normalized.replace(/\s+/g, "").length;
     if (nonSpaceLength < MIN_EXTRACTED_CHARS) {
       throw new ResumeProcessingError(
@@ -558,8 +570,10 @@ export async function analyzeResumeDocument(params: {
     throw new ResumeProcessingError("Invalid base64 file encoding.", 400);
   }
 
+  const extractStartedAt = Date.now();
   const fileType = detectSupportedResumeType(params.fileName, params.mimeType, buffer);
   const extractedText = await extractResumeText(fileType, buffer);
+  const extractMs = Date.now() - extractStartedAt;
   const clampedText = extractedText.slice(0, MAX_GEMINI_INPUT_CHARS);
 
   const systemInstruction = [
@@ -567,10 +581,11 @@ export async function analyzeResumeDocument(params: {
     "STRICT GROUNDING RULES:",
     "1. Extract ONLY facts, skills, projects, education, certifications, and achievements explicitly present in the provided resume text.",
     "2. NEVER invent qualifications, employers, degrees, certifications, tools, or numeric metrics.",
-    "3. Every extracted technicalSkill and softSkill MUST cite concrete evidence from the resume text.",
+    "3. Every extracted technicalSkill and softSkill MUST cite concrete, concise evidence from the resume text.",
     "4. For each project's improvedBullet, rewrite the existing project description to be clearer and action-oriented WITHOUT fabricating numbers, percentages, or unstated technologies.",
     "5. Do NOT generate ATS scores, percentages, or claim compatibility with specific ATS platforms.",
     "6. Identify genuine formatting/content issues (e.g., missing impact metrics, vague verbs, dense text, missing contact links) and missing standard resume sections.",
+    "7. Keep evidence strings, rationales, and recommendations concise (1 crisp sentence each) so the structured JSON stays focused and complete.",
   ].join("\n");
 
   const promptParts = [
@@ -588,24 +603,90 @@ export async function analyzeResumeDocument(params: {
     .join("\n\n");
 
   const ai = getGeminiClient();
+  const geminiStartedAt = Date.now();
   let rawJsonText = "";
-  try {
+  let usedModel = DEFAULT_GEMINI_MODEL;
+
+  const invokeModel = async (modelName: string, timeoutMs: number): Promise<string> => {
     const response = await withGeminiTimeout(
-      ai.models.generateContent({
-        model: DEFAULT_GEMINI_MODEL,
-        contents: promptParts,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: RESUME_RESPONSE_SCHEMA,
-        },
-      }),
-      "analyzing your resume"
+      (signal) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: promptParts,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: RESUME_RESPONSE_SCHEMA,
+            ...(modelName === DEFAULT_GEMINI_MODEL
+              ? {
+                  thinkingConfig: {
+                    thinkingLevel: ThinkingLevel.LOW,
+                  },
+                }
+              : {}),
+            abortSignal: signal,
+            httpOptions: {
+              timeout: timeoutMs,
+              retryOptions: {
+                attempts: 1,
+              },
+            },
+          },
+        }),
+      "analyzing your resume",
+      timeoutMs
     );
-    rawJsonText = (response.text ?? "").trim();
-  } catch (err) {
-    const classified = classifyGeminiError(err, "analyzing your resume");
-    throw new ResumeProcessingError(classified.message, classified.statusCode);
+    return (response.text ?? "").trim();
+  };
+
+  const primaryTimeoutMs = Math.min(DEFAULT_RESUME_GEMINI_TIMEOUT_MS, 45_000);
+  try {
+    rawJsonText = await invokeModel(DEFAULT_GEMINI_MODEL, primaryTimeoutMs);
+    console.info(
+      `[ResumeAnalyzer] Completed (${fileType}, ${clampedText.length} chars) | model=${usedModel} | extract=${extractMs}ms | gemini=${Date.now() - geminiStartedAt}ms`
+    );
+  } catch (primaryErr) {
+    const primaryClassified = classifyGeminiError(primaryErr, "analyzing your resume");
+    const shouldTryFallback =
+      primaryClassified.statusCode === 429 ||
+      primaryClassified.statusCode === 503 ||
+      primaryClassified.statusCode === 504;
+
+    if (!shouldTryFallback) {
+      console.info(
+        `[ResumeAnalyzer] Stopped (${fileType}, ${clampedText.length} chars) | model=${usedModel} | extract=${extractMs}ms | gemini=${Date.now() - geminiStartedAt}ms | status=${primaryClassified.statusCode}`
+      );
+      throw new ResumeProcessingError(
+        primaryClassified.message,
+        primaryClassified.statusCode
+      );
+    }
+
+    const elapsedMs = Date.now() - geminiStartedAt;
+    const remainingBudgetMs = Math.max(
+      30_000,
+      DEFAULT_RESUME_GEMINI_TIMEOUT_MS - elapsedMs
+    );
+    usedModel = FAST_FALLBACK_GEMINI_MODEL;
+    console.info(
+      `[ResumeAnalyzer] Switching to ${usedModel} after ${DEFAULT_GEMINI_MODEL} returned status=${primaryClassified.statusCode} in ${elapsedMs}ms`
+    );
+
+    try {
+      rawJsonText = await invokeModel(usedModel, remainingBudgetMs);
+      console.info(
+        `[ResumeAnalyzer] Completed (${fileType}, ${clampedText.length} chars) | model=${usedModel} | extract=${extractMs}ms | gemini=${Date.now() - geminiStartedAt}ms`
+      );
+    } catch (fallbackErr) {
+      const fallbackClassified = classifyGeminiError(fallbackErr, "analyzing your resume");
+      console.info(
+        `[ResumeAnalyzer] Unavailable (${fileType}, ${clampedText.length} chars) | model=${usedModel} | extract=${extractMs}ms | gemini=${Date.now() - geminiStartedAt}ms | status=${fallbackClassified.statusCode}`
+      );
+      throw new ResumeProcessingError(
+        fallbackClassified.message,
+        fallbackClassified.statusCode
+      );
+    }
   }
 
   if (!rawJsonText) {
@@ -640,7 +721,7 @@ export async function analyzeResumeDocument(params: {
     fileSizeBytes: buffer.length,
     extractedCharCount: extractedText.length,
     extractedTextPreview: extractedText.slice(0, 1200),
-    model: DEFAULT_GEMINI_MODEL,
+    model: usedModel,
     analysis,
   };
 }

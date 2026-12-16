@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -25,7 +26,11 @@ import { SectionHeader } from "../components/ui/SectionHeader";
 import { useNotifications } from "../contexts/NotificationContext";
 import { useResumeAnalyses } from "../contexts/ResumeAnalysesContext";
 import { useStudents } from "../contexts/StudentsContext";
-import { analyzeResumeFile, MAX_RESUME_UPLOAD_BYTES } from "../lib/api";
+import {
+  analyzeResumeFile,
+  MAX_RESUME_UPLOAD_BYTES,
+  ResumeApiError,
+} from "../lib/api";
 import type { ResumeAnalyzeResponse, StudentResumeAnalysis } from "../types/domain";
 
 function formatTimestamp(ms: number | undefined): string {
@@ -59,6 +64,74 @@ function validateClientResumeFile(file: File): string | null {
   return null;
 }
 
+function describeResumeError(err: unknown): {
+  title: string;
+  message: string;
+  retryable: boolean;
+} {
+  if (err instanceof ResumeApiError) {
+    switch (err.code) {
+      case "RATE_LIMITED":
+        return {
+          title: "Rate Limit or Quota Exceeded (429)",
+          message: err.message,
+          retryable: true,
+        };
+      case "SERVICE_UNAVAILABLE":
+        return {
+          title: "Gemini AI Temporarily Unavailable (503)",
+          message: err.message,
+          retryable: true,
+        };
+      case "TIMEOUT":
+        return {
+          title: "Resume Analysis Timed Out (504)",
+          message: err.message,
+          retryable: true,
+        };
+      case "GATEWAY_ERROR":
+        return {
+          title: "AI Gateway Error (502)",
+          message: err.message,
+          retryable: true,
+        };
+      case "AUTH_ERROR":
+        return {
+          title: "Authentication Required",
+          message: err.message,
+          retryable: false,
+        };
+      case "UNPROCESSABLE_DOCUMENT":
+      case "PAYLOAD_TOO_LARGE":
+      case "VALIDATION_ERROR":
+        return {
+          title: "Document Validation Issue",
+          message: err.message,
+          retryable: false,
+        };
+      case "NETWORK_ERROR":
+        return {
+          title: "Network Connection Error",
+          message: err.message,
+          retryable: true,
+        };
+      default:
+        return {
+          title: "Resume Analysis Error",
+          message: err.message,
+          retryable: err.retryable,
+        };
+    }
+  }
+
+  return {
+    title: "Resume Upload or Analysis Error",
+    message:
+      err instanceof Error ? err.message : "Failed to extract or analyze resume.",
+    retryable: true,
+  };
+}
+
 export function ResumeAnalyzerPage() {
   const navigate = useNavigate();
   const {
@@ -82,6 +155,7 @@ export function ResumeAnalyzerPage() {
 
   const { notifySuccess, notifyWarning, notifyError } = useNotifications();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inFlightRef = useRef(false);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [targetRole, setTargetRole] = useState("");
@@ -91,13 +165,29 @@ export function ResumeAnalyzerPage() {
     "idle" | "uploading" | "analyzing" | "saving"
   >("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [analyzingElapsedSec, setAnalyzingElapsedSec] = useState(0);
 
   const [inspectedAnalysisId, setInspectedAnalysisId] = useState<string | null>(null);
   const [unsavedFallbackResult, setUnsavedFallbackResult] =
     useState<ResumeAnalyzeResponse | null>(null);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<{
+    title: string;
+    message: string;
+    retryable: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (uploadStage !== "analyzing") {
+      setAnalyzingElapsedSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setAnalyzingElapsedSec((sec) => sec + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [uploadStage]);
 
   const studentAnalyses = useMemo(
     () => getAnalysesForStudent(selectedStudentId),
@@ -119,7 +209,11 @@ export function ResumeAnalyzerPage() {
     const validationError = validateClientResumeFile(file);
     if (validationError) {
       setSelectedFile(null);
-      setUploadError(validationError);
+      setUploadError({
+        title: "Invalid Resume File",
+        message: validationError,
+        retryable: false,
+      });
       notifyError(validationError, "Invalid File");
       return;
     }
@@ -153,18 +247,24 @@ export function ResumeAnalyzerPage() {
   };
 
   const handleAnalyzeSubmit = async () => {
-    if (!selectedStudent || !selectedFile) return;
+    if (!selectedStudent || !selectedFile || inFlightRef.current) return;
 
     const validationError = validateClientResumeFile(selectedFile);
     if (validationError) {
-      setUploadError(validationError);
+      setUploadError({
+        title: "Invalid Resume File",
+        message: validationError,
+        retryable: false,
+      });
       notifyError(validationError, "Invalid File");
       return;
     }
 
+    inFlightRef.current = true;
     setUploadError(null);
     setUnsavedFallbackResult(null);
     setUploadProgress(0);
+    setAnalyzingElapsedSec(0);
     setUploadStage("uploading");
 
     let analyzeResponse: ResumeAnalyzeResponse;
@@ -184,17 +284,17 @@ export function ResumeAnalyzerPage() {
         onUploadProgress: (pct) => {
           setUploadProgress(pct);
           if (pct >= 100) {
-            setUploadStage("analyzing");
+            setUploadStage((cur) => (cur === "uploading" ? "analyzing" : cur));
           }
         },
       });
     } catch (err) {
+      inFlightRef.current = false;
       setUploadStage("idle");
       setUploadProgress(0);
-      const message =
-        err instanceof Error ? err.message : "Failed to extract or analyze resume.";
-      setUploadError(message);
-      notifyError(message, "Analysis Failed");
+      const detail = describeResumeError(err);
+      setUploadError(detail);
+      notifyError(detail.message, detail.title);
       return;
     }
 
@@ -221,9 +321,14 @@ export function ResumeAnalyzerPage() {
         err instanceof Error
           ? `Resume was analyzed, but saving to Firestore failed: ${err.message}`
           : "Resume was analyzed, but saving to Firestore failed.";
-      setUploadError(msg);
+      setUploadError({
+        title: "Saved Preview Only",
+        message: msg,
+        retryable: false,
+      });
       notifyWarning(msg, "Preview Only (Save Failed)");
     } finally {
+      inFlightRef.current = false;
       setUploadStage("idle");
       setUploadProgress(0);
     }
@@ -241,7 +346,11 @@ export function ResumeAnalyzerPage() {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to delete resume analysis.";
-      setUploadError(message);
+      setUploadError({
+        title: "Delete Failed",
+        message,
+        retryable: false,
+      });
       notifyError(message, "Delete Failed");
     }
   };
@@ -249,6 +358,24 @@ export function ResumeAnalyzerPage() {
   const loading = studentsLoading || analysesLoading;
   const loadError = studentsError || analysesError;
   const busy = uploadStage !== "idle";
+
+  const activeStageLabel =
+    uploadStage === "uploading"
+      ? "Uploading document to server..."
+      : uploadStage === "analyzing"
+        ? analyzingElapsedSec < 2
+          ? "Extracting text from document..."
+          : analyzingElapsedSec < 18
+            ? "Analyzing skills, projects & structure with Gemini AI..."
+            : "Finalizing structured resume extraction..."
+        : "Saving analysis to Firestore...";
+
+  const activeStageProgress =
+    uploadStage === "uploading"
+      ? Math.max(8, Math.round(uploadProgress * 0.22))
+      : uploadStage === "analyzing"
+        ? Math.min(92, Math.round(28 + 64 * (1 - Math.exp(-analyzingElapsedSec / 14))))
+        : 97;
 
   return (
     <motion.div
@@ -265,8 +392,13 @@ export function ResumeAnalyzerPage() {
 
       {uploadError && (
         <ErrorState
-          title="Resume upload or analysis error"
-          message={uploadError}
+          title={uploadError.title}
+          message={uploadError.message}
+          onRetry={
+            uploadError.retryable && selectedFile && selectedStudent && !busy
+              ? () => void handleAnalyzeSubmit()
+              : undefined
+          }
         />
       )}
 
@@ -474,24 +606,22 @@ export function ResumeAnalyzerPage() {
 
                 <div className="space-y-3">
                   {busy && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-[#E4E4E7] flex items-center gap-1.5">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#A78BFA]" />
-                          {uploadStage === "uploading"
-                            ? "Uploading document..."
-                            : uploadStage === "analyzing"
-                              ? "Extracting text & running Gemini analysis..."
-                              : "Saving analysis to Firestore..."}
+                    <div className="space-y-1.5" role="status" aria-live="polite">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[#E4E4E7] flex items-center gap-1.5 min-w-0">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#A78BFA] shrink-0" />
+                          <span className="truncate">{activeStageLabel}</span>
                         </span>
-                        <span className="font-mono-tabular text-[#D4AF37]">
-                          {uploadProgress}%
+                        <span className="font-mono-tabular text-[#D4AF37] shrink-0">
+                          {uploadStage === "analyzing"
+                            ? `${analyzingElapsedSec}s · ${activeStageProgress}%`
+                            : `${activeStageProgress}%`}
                         </span>
                       </div>
                       <div className="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-[#7C3AED] transition-all duration-200"
-                          style={{ width: `${Math.max(8, uploadProgress)}%` }}
+                          className="h-full bg-[#7C3AED] transition-all duration-300"
+                          style={{ width: `${activeStageProgress}%` }}
                         />
                       </div>
                     </div>
